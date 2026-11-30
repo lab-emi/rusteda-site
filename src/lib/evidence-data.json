@@ -1,0 +1,103 @@
+{
+  "benchmarks": [
+    {
+      "pdk": "IHP SG13G2",
+      "design": "Ibex + SRAM",
+      "scope": "Three paired quiet-host blocks. Two hard SRAMs, default LibreLane antenna repair. RustEDA passed all nine gates; the LibreLane arm failed timing.",
+      "rusteda": 219.57,
+      "reference": 1745.46,
+      "endpoint": "RTL to GDS",
+      "file": "receipts/ihp-repeated-signoff.json",
+      "source": "https://github.com/lab-emi/RustEDA/blob/4370b4ecfd6b2d60414663387c723c723e5292e7/docs/benchmarks/evidence/ibex-three-pdk/ihp-repeated-signoff.json",
+      "sha256": "72e17853ff2c0d8ff003ace9f76b0077d1c869973e791d7c9ecf039d5fb6ec89"
+    },
+    {
+      "pdk": "SKY130A",
+      "design": "Ibex + SRAM",
+      "scope": "Three paired blocks. Clean non-PGO RustEDA binary and two OpenRAMs. Candidate had zero main DRC markers and 14 antenna markers. Reference had 13 antenna markers.",
+      "rusteda": 499.64,
+      "reference": 1771.75,
+      "endpoint": "RTL to GDS",
+      "file": "receipts/sky130-clean-single-binary.json",
+      "source": "https://github.com/lab-emi/RustEDA/blob/4370b4ecfd6b2d60414663387c723c723e5292e7/docs/benchmarks/evidence/ibex-three-pdk/sky130-clean-single-binary.json",
+      "sha256": "2062212709cbadd955b21629f1044611f382d473ab779d90d2c0465ced25606a"
+    },
+    {
+      "pdk": "GF180MCU D",
+      "design": "Ibex + SRAM",
+      "scope": "Three paired blocks. One SRAM and metal fill. Both arms had zero antenna markers. RustEDA and LibreLane had one and three density violations, respectively.",
+      "rusteda": 591.26,
+      "reference": 885.64,
+      "endpoint": "RTL to GDS",
+      "file": "receipts/gf180-repeated-signoff.json",
+      "source": "https://github.com/lab-emi/RustEDA/blob/4370b4ecfd6b2d60414663387c723c723e5292e7/docs/benchmarks/evidence/ibex-three-pdk/gf180-repeated-signoff.json",
+      "sha256": "a20109f49f81046c6a93d3bb1c22a773bda70963da52865e85b2ef1d4df34b68"
+    },
+    {
+      "pdk": "IHP SG13G2",
+      "design": "PicoRV32",
+      "rusteda": 172.589,
+      "reference": 1447.544,
+      "endpoint": "RTL to GDS",
+      "scope": "Single isolated-CPU run at 50 ns with identical RTL, SDC, die/core area and independent gates. Passed 8/8 RustEDA gates and 7/8 LibreLane gates.",
+      "file": "receipts/multi-design.json",
+      "source": "https://github.com/lab-emi/RustEDA/blob/4370b4ecfd6b2d60414663387c723c723e5292e7/docs/benchmarks/evidence/multi-design/results.json",
+      "sha256": "74cdbb411df1207ce7a6a269ba8af73578cfccae4b3bf80b7d95e336074d87ac"
+    },
+    {
+      "pdk": "IHP SG13G2",
+      "design": "AES",
+      "rusteda": 291.636,
+      "reference": 1931.327,
+      "endpoint": "RTL to GDS",
+      "scope": "Single isolated-CPU run at 50 ns with identical RTL, SDC, die/core area and independent gates. Passed 8/8 RustEDA gates and 6/8 LibreLane gates.",
+      "file": "receipts/multi-design.json",
+      "source": "https://github.com/lab-emi/RustEDA/blob/4370b4ecfd6b2d60414663387c723c723e5292e7/docs/benchmarks/evidence/multi-design/results.json",
+      "sha256": "74cdbb411df1207ce7a6a269ba8af73578cfccae4b3bf80b7d95e336074d87ac"
+    },
+    {
+      "pdk": "IHP SG13G2",
+      "design": "SHA-256",
+      "rusteda": 114.006,
+      "reference": 615.739,
+      "endpoint": "RTL to GDS",
+      "scope": "Single isolated-CPU run at 50 ns with identical RTL, SDC, die/core area and independent gates. Passed 8/8 RustEDA gates and 6/8 LibreLane gates.",
+      "file": "receipts/multi-design.json",
+      "source": "https://github.com/lab-emi/RustEDA/blob/4370b4ecfd6b2d60414663387c723c723e5292e7/docs/benchmarks/evidence/multi-design/results.json",
+      "sha256": "74cdbb411df1207ce7a6a269ba8af73578cfccae4b3bf80b7d95e336074d87ac"
+    },
+    {
+      "pdk": "SKY130A",
+      "design": "SHA-256",
+      "rusteda": 249.478,
+      "reference": 397.028,
+      "endpoint": "RTL to GDS",
+      "scope": "Single isolated-CPU run at 50 ns with identical RTL, SDC, die/core area and independent gates. Passed 5/7 RustEDA gates and 5/7 LibreLane gates.",
+      "file": "receipts/multi-design.json",
+      "source": "https://github.com/lab-emi/RustEDA/blob/4370b4ecfd6b2d60414663387c723c723e5292e7/docs/benchmarks/evidence/multi-design/results.json",
+      "sha256": "74cdbb411df1207ce7a6a269ba8af73578cfccae4b3bf80b7d95e336074d87ac"
+    }
+  ],
+  "hero": {
+    "flow": {
+      "file": "receipts/ihp-repeated-signoff.json",
+      "source": "https://github.com/lab-emi/RustEDA/blob/4370b4ecfd6b2d60414663387c723c723e5292e7/docs/benchmarks/evidence/ibex-three-pdk/ihp-repeated-signoff.json",
+      "sha256": "72e17853ff2c0d8ff003ace9f76b0077d1c869973e791d7c9ecf039d5fb6ec89"
+    },
+    "synthesis": {
+      "file": "receipts/synthesis.json",
+      "source": "https://github.com/lab-emi/RustEDA/blob/4370b4ecfd6b2d60414663387c723c723e5292e7/docs/benchmarks/evidence/ibex-host-20261113/modules/synthesis.json",
+      "sha256": "f705e8fde795e4547865ffd9d54659862dd2725c8aa1fce47cbd43b01046f56a"
+    },
+    "extraction": {
+      "file": "receipts/extraction.json",
+      "source": "https://github.com/lab-emi/RustRCX/blob/1fcbe1f2566baad509b0239cdc036deaac734eda/docs/benchmarks/results.json",
+      "sha256": "e899bc10df956fdb2f91066ed61cb7ea3d6b54cc0ce2483aae8a04183e85ec87"
+    },
+    "layout": {
+      "file": "receipts/layout.json",
+      "source": "https://github.com/lab-emi/RustLayout/blob/e04f70d992d515391f39c8f362bbb1244d98d2c1/docs/benchmarks/receipt.json",
+      "sha256": "5331fd9bb2c2f412811342a1d952fd6ae0b7bdcc4e58d5f75ccbce2f29d93aa0"
+    }
+  }
+}

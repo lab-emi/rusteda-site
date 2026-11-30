@@ -1,0 +1,224 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { expect, test } from '@playwright/test';
+
+const archiveIndex = JSON.parse(readFileSync(new URL('../src/lib/archive-index.json', import.meta.url), 'utf8')) as { available: boolean; events: boolean };
+const external = !!process.env.PLAYWRIGHT_SITE_URL;
+const relay = 'http://127.0.0.1:4318';
+const contract = 'rusteda.live.v1';
+const headers = { 'access-control-allow-origin': '*' };
+const baseline = {
+  schema: contract,
+  mode: 'standby',
+  pipeline_stages: [],
+  agent_seats: [],
+};
+
+test('renders the public page and exercises tools and benchmark controls', async ({ page }, testInfo) => {
+  if (!external) {
+    await page.route(`${relay}/state`, (route) => route.fulfill({ json: baseline, headers }));
+    await page.route(`${relay}/artifacts/history.json`, (route) => route.fulfill({ json: [], headers }));
+    await page.route(`${relay}/stream`, (route) => route.fulfill({ contentType: 'text/event-stream', headers, body: ': standby\n\n' }));
+  }
+  const errors: string[] = [];
+  page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('response', (response) => { if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`); });
+  await page.goto('');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(/Faster chip design/);
+  await expect(page.locator('.cockpit .pane')).toHaveCount(4);
+  await expect(page.locator('.hero-die img')).toHaveJSProperty('complete', true);
+  await page.evaluate(() => document.fonts.ready);
+  await page.screenshot({ path: testInfo.outputPath('page.png') });
+  await page.getByRole('link', { name: 'Explore Live Forge' }).click();
+  await expect(page.locator('#live-forge')).toBeInViewport();
+  await page.screenshot({ path: testInfo.outputPath('cockpit.png') });
+  const clippedStage = await page.locator('.stage strong').evaluateAll((names) => names.some((name) => name.scrollWidth > name.clientWidth));
+  expect(clippedStage).toBe(false);
+  if (archiveIndex.available) await expect(page.locator('.layout-viewport')).toHaveAttribute('data-loaded', 'true');
+  await page.locator('.layout-pane').evaluate((pane) => pane.scrollIntoView({ block: 'end' }));
+  await page.screenshot({ path: testInfo.outputPath('lower-cockpit.png') });
+  await page.screenshot({ path: testInfo.outputPath('full.png'), fullPage: true });
+  await page.getByRole('button', { name: 'Pareto frontier' }).click();
+  await expect(page.getByRole('button', { name: 'Pareto frontier' })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Diff', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Diff', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Following' }).click();
+  await expect(page.getByRole('button', { name: 'Scroll paused' })).toBeVisible();
+  await page.getByRole('link', { name: 'Modules', exact: true }).click();
+  await page.getByRole('button', { name: 'RustRCX', exact: true }).click();
+  await page.getByRole('button', { name: '3D', exact: true }).click();
+  await expect(page.getByRole('button', { name: '3D', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'RustLayout', exact: true }).click();
+  await expect(page.getByRole('slider', { name: 'Layout comparison' })).toBeVisible();
+  await page.getByRole('slider', { name: 'Layout comparison' }).fill('75');
+  await expect(page.locator('.compare-dies')).toHaveAttribute('style', /75%/);
+  await page.getByRole('link', { name: 'Benchmarks', exact: true }).click();
+  await page.getByRole('button', { name: 'SHA-256', exact: true }).click();
+  await page.getByText('Measurement receipt').click();
+  await expect(page.getByText('Receipt SHA-256', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'GF180MCU D', exact: true }).click();
+  await expect(page.getByText('No paired receipt has been published for this combination.')).toBeVisible();
+  const slider = page.getByRole('slider', { name: 'Share of reference loop spent in RTL to GDS' });
+  await slider.fill('100');
+  await expect(page.locator('.calc-multiplier strong')).toHaveText('7.95×');
+  await expect(page.locator('body')).toHaveJSProperty('scrollWidth', testInfo.project.use.viewport?.width);
+  if (external && await page.getByRole('button', { name: 'Zoom in' }).isEnabled()) {
+    await expect(page.locator('.layout-viewport')).toHaveAttribute('data-loaded', 'true');
+    await page.getByRole('button', { name: 'Zoom in' }).click();
+    await expect(page.locator('.layout-viewport')).toHaveAttribute('data-zoom', '1.414');
+    const layer = page.locator('.layout-layers input').first();
+    if (await layer.count()) {
+      await layer.uncheck();
+      await expect(layer).not.toBeChecked();
+    }
+    const xor = page.getByRole('button', { name: 'XOR vs D0' });
+    if (await xor.isEnabled()) {
+      await xor.click();
+      await expect(xor).toHaveAttribute('aria-pressed', 'true');
+    }
+  }
+  expect(errors).toEqual([]);
+});
+
+test('renders a socket-free QA fixture and exercises GDS interactions', async ({ page, request }) => {
+  test.skip(external, 'Fixture routes are local to Playwright');
+  const path = 'artifacts/qa/layout_manifest.json';
+  const addr = `${relay}/${path}`;
+  const base = test.info().project.use.baseURL;
+  const url = new URL('media/ibex-ihp-rusteda.webp', base).href;
+  const referenceUrl = new URL('media/ibex-ihp-librelane.webp', base).href;
+  const rusteda = await request.get(url);
+  const reference = await request.get(referenceUrl);
+  await page.route(`${relay}/state`, (route) => route.fulfill({
+    headers, json: { ...baseline, run_id: 'ui-test-only', d0_baseline: { layout_manifest_url: path } },
+  }));
+  await page.route(`${relay}/artifacts/history.json`, (route) => route.fulfill({ headers, json: [] }));
+  await page.route(`${relay}/stream`, (route) => route.fulfill({ contentType: 'text/event-stream', headers, body: ': qa only\n\n' }));
+  await page.route(addr, (route) => route.fulfill({
+    headers, json: {
+      die_bbox_um: [0, 0, 100, 90],
+      layers: [{ name: 'QA layer', color: '#f08a4b', url: 'layer.webp' }],
+      preview_4k_webp: 'base.webp',
+      xor_vs_d0_webp: 'test-overlay.webp',
+      critical_path_overlay: [[10, 10], [25, 45], [95, 89]],
+    },
+  }));
+  await page.route(`${relay}/artifacts/qa/{base,layer,test-overlay}.webp`, async (route) => route.fulfill({
+    response: route.request().url().endsWith('/test-overlay.webp') ? reference : rusteda,
+    headers: { ...headers, 'content-type': 'image/webp' },
+  }));
+  await page.goto('');
+  await expect(page.locator('[data-livemode]')).toHaveText('ARCHIVE REPLAY');
+  const viewport = page.locator('.layout-viewport');
+  await expect(viewport).toHaveAttribute('data-loaded', 'true');
+  await page.getByRole('button', { name: 'Zoom in' }).click();
+  await expect(viewport).toHaveAttribute('data-zoom', '1.414');
+  await page.getByRole('checkbox', { name: 'QA layer' }).uncheck();
+  await expect(page.getByRole('checkbox', { name: 'QA layer' })).not.toBeChecked();
+  const xor = page.getByRole('button', { name: 'XOR vs D0' });
+  await xor.click();
+  await expect(xor).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Critical path' }).click();
+  await expect(page.getByRole('button', { name: 'Critical path' })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Reset layout zoom' }).click();
+  await expect(viewport).toHaveAttribute('data-zoom', '1.000');
+});
+
+test('receives local SSE fixture updates and clears the live indicator when the heartbeat expires', async ({ page }) => {
+  test.skip(external, 'Fixture routes are local to Playwright');
+  await page.clock.install();
+  const stamp = await page.evaluate(() => new Date().toISOString());
+  const state = { ...baseline, mode: 'live', run_id: 'ui-test-only', heartbeat_utc: stamp, iteration: 2, d0_baseline: { fom: 1 } };
+  const result = { candidate_id: 'QA2', iter: 2, parent_id: 'D0', status: 'qualified', fom: 1.01 };
+  const event = (type: string, fields: object) => `event: ${type}\ndata: ${JSON.stringify({ schema: contract, type, ...fields })}\n\n`;
+  await page.route(`${relay}/state`, (route) => route.fulfill({ headers, json: state }));
+  await page.route(`${relay}/artifacts/history.json`, (route) => route.fulfill({ headers, json: [] }));
+  await page.route(`${relay}/stream`, (route) => route.fulfill({
+    headers, contentType: 'text/event-stream',
+    body: 'retry: 90000\n\n' +
+      event('terminal_line', { text: 'Isolated interface QA event', channel: 'eda', ts: stamp }) +
+      event('stage_pulse', { stage: { id: 'rustsys', status: 'running', candidate_id: 'QA2' } }) +
+      event('candidate_result', { candidate: result }) +
+      event('champion_promoted', { candidate: result }),
+  }));
+  await page.goto('');
+  await expect(page.locator('#nav-status')).toHaveText('LIVE · Iter #2 · 1.01×');
+  await expect(page.locator('.stage[data-stage="running"]')).toContainText('RustSys');
+  await expect(page.getByRole('log')).toContainText('Isolated interface QA event');
+  await expect(page.getByRole('button', { name: 'QA2', exact: true })).toBeVisible();
+  await expect(page.locator('.chart-layer .uplot')).toBeVisible();
+  await page.clock.fastForward(61_000);
+  await expect(page.locator('#nav-status')).toHaveText('ARCHIVE REPLAY');
+});
+
+test('renders the bundled archive and verifies both D0 downloads', async ({ page, request, baseURL }, testInfo) => {
+  test.skip(!archiveIndex.available || !baseURL, 'No D0 archive is bundled');
+  if (!external) {
+    await page.route(`${relay}/state`, (route) => route.fulfill({ json: baseline, headers }));
+    await page.route(`${relay}/artifacts/history.json`, (route) => route.fulfill({ json: [], headers }));
+    await page.route(`${relay}/stream`, (route) => route.fulfill({ contentType: 'text/event-stream', headers, body: ': standby\n\n' }));
+  }
+  const errors: string[] = [];
+  page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('response', (response) => { if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`); });
+  await page.goto('');
+  if (external) {
+    await expect(page.locator('[data-livemode]')).not.toHaveText('STANDBY');
+    test.skip((await page.locator('#nav-status').textContent())?.startsWith('LIVE'), 'Public live feed currently drives the viewport');
+  }
+  await expect(page.locator('#nav-status')).toHaveText('ARCHIVE REPLAY');
+  const snapshot = await (await request.get(new URL('archive/state.json', baseURL).href)).json();
+  const archived = snapshot.archive_layout ?? snapshot.d0_baseline;
+  const manifestURL = new URL(archived.layout_manifest_url.replace(/^\//, ''), new URL('archive/', baseURL)).href;
+  const manifest = await (await request.get(manifestURL)).json();
+  const sums = await (await request.get(new URL('archive/SHA256SUMS.txt', baseURL).href)).text();
+  if (snapshot.archive_layout) {
+    await expect(page.locator('.layout-pane .pane-meta')).toHaveText('D0 · UNQUALIFIED');
+    await expect(page.locator('.metrics-grid .metric').first().locator('strong')).toHaveText('—');
+  }
+  const viewport = page.locator('.layout-viewport');
+  await expect(viewport).toHaveAttribute('data-loaded', 'true');
+  const roundTrip = async () => viewport.locator('canvas').evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
+  const baseImage = await roundTrip();
+  await page.getByRole('button', { name: 'Zoom in' }).click();
+  await page.getByRole('button', { name: 'Zoom in' }).click();
+  await expect(viewport).toHaveAttribute('data-zoom', '2.000');
+  const layer = page.getByRole('checkbox', { name: 'Polysilicon' });
+  await layer.uncheck();
+  await expect(layer).not.toBeChecked();
+  await expect.poll(roundTrip).not.toBe(baseImage);
+  const xor = page.getByRole('button', { name: 'XOR vs D0' });
+  await xor.click();
+  await expect(xor).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.layout-footer')).toContainText('IoU 1');
+  await page.locator('.layout-pane').evaluate((pane) => pane.scrollIntoView({ block: 'end' }));
+  await page.screenshot({ path: testInfo.outputPath('xor.png') });
+  if (manifest.critical_path_overlay?.length) {
+    const pathView = page.getByRole('button', { name: 'Critical path' });
+    await pathView.click();
+    await expect(pathView).toHaveAttribute('aria-pressed', 'true');
+    await page.getByRole('button', { name: 'Reset layout zoom' }).click();
+    await layer.check();
+    await expect.poll(roundTrip).not.toBe(baseImage);
+    await page.screenshot({ path: testInfo.outputPath('critical-path.png') });
+  }
+  for (const extension of ['gds', 'rlay'] as const) {
+    const href = await page.getByRole('link', { name: `.${extension}`, exact: true }).getAttribute('href');
+    const url = new URL(href!, baseURL);
+    const path = url.pathname.split('/archive/')[1];
+    const digest = sums.split('\n').find((row) => row.endsWith(`  ${path}`))?.split(' ')[0];
+    expect(digest).toMatch(/^[0-9a-f]{64}$/);
+    const response = await request.get(url.href);
+    expect(response.ok()).toBe(true);
+    expect(createHash('sha256').update(await response.body()).digest('hex')).toBe(digest);
+    if (extension === 'gds') expect(digest).toBe(manifest.gds_sha256);
+  }
+  if (archiveIndex.events) {
+    await page.getByRole('button', { name: 'Play archive events' }).click();
+    await expect(page.getByRole('button', { name: 'Pause archive playback' })).toBeVisible();
+    await expect(page.getByRole('log')).toContainText('D0');
+  }
+  expect(errors).toEqual([]);
+});

@@ -1,0 +1,138 @@
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { randomBytes, createHash } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+
+const port = process.env.RELAY_PORT || 18789;
+const endpoint = `http://127.0.0.1:${port}`;
+const token = randomBytes(24).toString("hex");
+const auth = { Authorization: `Bearer ${token}` };
+const origin = "https://lab-emi.github.io";
+const schema = "rusteda.live.v1";
+const run = "relay-integration-fixture";
+let worker, temp;
+let output = "";
+const get = (suffix, opts) => fetch(endpoint + suffix, opts);
+const sha256 = (body) => createHash("sha256").update(body).digest("hex");
+
+before(async () => {
+  temp = await mkdtemp(join(tmpdir(), "rusteda-relay-test-"));
+  worker = spawn(process.execPath, ["node_modules/wrangler/bin/wrangler.js",
+    "dev", "--ip", "127.0.0.1", "--port", String(port),
+    "--persist-to", temp, "--var", `PUBLISHER_TOKEN:${token}`], {
+    env: { ...process.env, WRANGLER_SEND_METRICS: "false" }, stdio: ["ignore", "pipe", "pipe"],
+  });
+  for (const stream of [worker.stdout, worker.stderr]) {
+    stream.on("data", (part) => { output += String(part).replaceAll(token, "[test-token]"); });
+  }
+  for (let attempt = 0; attempt < 200 && worker.exitCode === null; attempt++) {
+    try {
+      const response = await get("/health", { signal: AbortSignal.timeout(300) });
+      if (response.ok) return;
+    } catch { /* The local runtime is still booting. */ }
+    await delay(100);
+  }
+  assert.fail(output);
+});
+
+after(async () => {
+  if (worker?.exitCode === null) {
+    worker.kill("SIGTERM");
+    await new Promise((resolve) => worker.once("exit", resolve));
+  }
+  if (temp) await rm(temp, { recursive: true, force: true });
+});
+
+function publish(state, events, more = {}) {
+  return get("/publish", { method: "POST", headers: auth, body: JSON.stringify({
+    schema, batch_id: "relay-test-1", state, events, ...more,
+  }) });
+}
+
+async function readEvent(reader, wanted) {
+  const deadline = AbortSignal.timeout(3000);
+  let pending = "";
+  for (;;) {
+    const next = await Promise.race([
+      reader.read(),
+      new Promise((_, reject) => deadline.addEventListener("abort", () => reject(deadline.reason), { once: true })),
+    ]);
+    assert.equal(next.done, false);
+    pending += new TextDecoder().decode(next.value);
+    const records = pending.split("\n\n");
+    pending = records.pop();
+    for (const record of records) {
+      const data = record.split("\n").find((line) => line.startsWith("data: "));
+      if (data) {
+        const parsed = JSON.parse(data.slice(6));
+        if (parsed.type === wanted) return parsed;
+      }
+    }
+  }
+}
+
+test("loopback Worker authentication, immutable R2, SSE/WS and snapshot", async () => {
+  assert.equal((await (await get("/state")).json()).mode, "standby");
+  assert.equal((await get("/publish", { method: "POST", body: "{}" })).status, 401);
+  assert.equal((await get("/publish", { method: "POST", headers: auth, body: "{}" })).status, 400);
+  const preflight = { method: "OPTIONS", headers: { Origin: origin, "Access-Control-Request-Method": "GET" } };
+  assert.equal((await get("/state", preflight)).status, 204);
+  assert.equal((await get("/state", { headers: { Origin: "https://example.org" } })).headers.get("Access-Control-Allow-Origin"), null);
+  assert.equal((await get("/state", { headers: { Origin: origin } })).headers.get("Access-Control-Allow-Origin"), origin);
+  assert.equal((await get("/artifacts/missing.json")).status, 404);
+
+  const key = `runs/${run}/history/fixture.json`;
+  const tileKey = `runs/${run}/candidates/D0/tiles/0/0/0.png`;
+  const fixtureTile = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aH5sAAAAASUVORK5CYII=", "base64");
+  const put = (uploadKey, body, digest = sha256(body)) => get(`/publish/artifacts/${uploadKey}`, {
+    method: "PUT", headers: { ...auth, "X-Content-SHA256": digest }, body,
+  });
+  assert.equal((await put(key, "[]")).status, 201);
+  assert.equal((await put(key, "[]")).status, 200);
+  assert.equal((await put(key, "[0]")).status, 409);
+  const bad = await put(tileKey, fixtureTile, "a".repeat(64));
+  assert.equal(bad.status, 400, await bad.text());
+  assert.equal((await put(tileKey, fixtureTile)).status, 201);
+  const tile = await get(`/artifacts/${tileKey}`);
+  assert.equal(tile.headers.get("X-Content-SHA256"), sha256(fixtureTile));
+  assert.equal(tile.headers.get("Content-Type"), "image/png");
+  assert.deepEqual(Buffer.from(await tile.arrayBuffer()), fixtureTile);
+  assert.equal((await get(`/artifacts/${tileKey}`, { headers: { "If-None-Match": tile.headers.get("ETag") } })).status, 304);
+  assert.equal((await get(`/artifacts/${tileKey}`, { method: "HEAD" })).headers.get("Content-Length"), String(fixtureTile.length));
+
+  const sse = await get("/stream");
+  const reader = sse.body.getReader();
+  const ws = new WebSocket(endpoint.replace("http:", "ws:") + "/ws");
+  try {
+    await new Promise((resolve, reject) => {
+      ws.addEventListener("open", resolve, { once: true });
+      ws.addEventListener("error", reject, { once: true });
+    });
+    const wsEvent = new Promise((resolve) => ws.addEventListener("message", (m) => resolve(JSON.parse(m.data)), { once: true }));
+    const ts = new Date().toISOString();
+    const state = { schema, run_id: run, heartbeat_utc: ts, iteration: 0, mode: "standby", agent_seats: [], pipeline_stages: [] };
+    const events = [{ schema, ts, type: "heartbeat" }];
+    const result = await publish(state, events, { history_key: key });
+    assert.equal(result.status, 200, await result.clone().text());
+    const event = await readEvent(reader, "heartbeat");
+    assert.equal(event.id, 1);
+    assert.deepEqual(await wsEvent, event);
+    assert.deepEqual(await (await get("/state")).json(), state);
+    assert.deepEqual(await (await get("/artifacts/history.json")).json(), []);
+    const alias = await get("/artifacts/candidates/D0/tiles/0/0/0.png");
+    assert.equal(alias.headers.get("Cache-Control"), "no-cache");
+    assert.deepEqual(Buffer.from(await alias.arrayBuffer()), fixtureTile);
+    assert.equal((await (await publish(state, events, { history_key: key })).json()).duplicate, true);
+    const resumed = await get("/stream", { headers: { "Last-Event-ID": "0" } });
+    const replay = resumed.body.getReader();
+    assert.equal((await readEvent(replay, "heartbeat")).id, 1);
+    await replay.cancel();
+  } finally {
+    ws.close();
+    await reader.cancel();
+  }
+});
