@@ -455,6 +455,8 @@ test('opens the receipt-backed SRAM benchmark without changing the core selectio
   expect(createHash('sha256').update(await receipt.body()).digest('hex')).toBe(manifest.provenance.receipt_sha256);
 
   await page.goto('');
+  // The initial archive and the remote feed have independent lineage selections.
+  if (external) await expect(page.locator('[data-livemode]')).toHaveText('LIVE');
   const baselineRow = page.locator('.lineage-graph').getByRole('button', { name: 'D0', exact: true });
   if (!await baselineRow.count() && await page.getByRole('button', { name: 'All candidates' }).count()) {
     await page.getByRole('button', { name: 'All candidates' }).click();
