@@ -86,7 +86,24 @@ test('renders the public page and exercises tools and benchmark controls', async
 });
 
 test('shows the live terminal and loaded layout on the first viewport', async ({ page }, testInfo) => {
+  const fixtureLines = 48;
   if (!external) {
+    const events = [
+      { channel: 'thought', text: 'Inspecting the candidate RTL' },
+      { channel: 'thought', text: 'Running a workspace command' },
+      { channel: 'diff', text: 'Writing candidate design changes' },
+      { channel: 'gate', text: 'PREFLIGHT-006 · controlled preflight passed' },
+    ];
+    const denseLog = Array.from({ length: fixtureLines }, (_, index) => JSON.stringify({
+      schema: contract,
+      type: 'terminal_line',
+      ts: new Date(Date.UTC(2026, 10, 30, 13, 10, index)).toISOString(),
+      level: 'info',
+      ...events[index % events.length],
+    })).join('\n');
+    await page.route('**/archive/events.jsonl', (route) => route.fulfill({
+      contentType: 'application/x-ndjson', body: denseLog + '\n',
+    }));
     await page.route(`${relay}/state`, (route) => route.fulfill({ json: baseline, headers }));
     await page.route(`${relay}/artifacts/history.json`, (route) => route.fulfill({ json: [], headers }));
     await page.route(`${relay}/stream`, (route) => route.fulfill({ contentType: 'text/event-stream', headers, body: ': standby\n\n' }));
@@ -96,7 +113,9 @@ test('shows the live terminal and loaded layout on the first viewport', async ({
   await expect(page.locator('.cockpit-grid > .pane .pane-header h3')).toHaveText([
     'Pi Agent', 'RustLayout', 'Agent Forge', 'Silicon metrics',
   ]);
-  await expect(page.getByRole('log').locator('.log-line, .terminal-activity').last()).toBeInViewport();
+  const log = page.getByRole('log');
+  if (!external) await expect(log.locator('.log-line')).toHaveCount(fixtureLines);
+  await expect(log.locator('.log-line, .terminal-activity').last()).toBeInViewport();
   await expect(page.locator('.layout-viewport')).toHaveAttribute('data-loaded', 'true');
   await expect(page.locator('.hero-die img')).toHaveAttribute('loading', 'lazy');
   await expect(page.locator('.hero-die img')).toHaveAttribute('fetchpriority', 'low');
@@ -115,6 +134,11 @@ test('shows the live terminal and loaded layout on the first viewport', async ({
     };
   });
   expect(firstFold.scrollY).toBe(0);
+  if (!external) {
+    const hasIndependentScroll = await log.evaluate((node) => node.scrollHeight > node.clientHeight && node.scrollTop > 0);
+    expect(hasIndependentScroll).toBe(true);
+  }
+  if (testInfo.project.name === 'mobile') expect(firstFold.log.height).toBe(106);
   for (const box of [firstFold.terminal, firstFold.layout]) {
     expect(box.top).toBeGreaterThanOrEqual(0);
     expect(box.left).toBeGreaterThanOrEqual(0);

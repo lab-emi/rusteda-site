@@ -355,7 +355,7 @@ button:disabled { cursor: default; }
   .terminal-pane .pane-header { min-height: 40px; }
   .terminal-filters { margin: .22rem .65rem; }
   .terminal-filters button { min-height: 26px; }
-  .terminal-log { height: 106px; min-height: 106px; padding: .4rem .65rem; }
+  .terminal-log { flex: none; height: 106px; min-height: 0; padding: .4rem .65rem; }
   .pi-prompt, .pi-terminal-footer { padding-inline: .65rem; }
   .pi-usage, .pi-context { gap: .32rem; }
   .layout-source { padding-top: .43rem; }
