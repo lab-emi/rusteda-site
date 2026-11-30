@@ -1,5 +1,5 @@
 ---
-import { ArrowDown, ArrowUpRight, Cpu, Fingerprint, GitFork } from 'lucide-react';
+import { ArrowUp, ArrowUpRight, Cpu, Fingerprint, GitFork } from 'lucide-react';
 import Cockpit from '../components/Cockpit';
 import Modules from '../components/Modules';
 import Explorer from '../components/Explorer';
@@ -46,21 +46,33 @@ const links = [
     </div>
   </header>
   <main id="main">
+    <section id="live-forge" class="section live-section shell" aria-labelledby="live-title">
+      <header class="live-header">
+        <h1 id="live-title">Live Forge</h1>
+        <div class="live-header-meta">
+          <div class="eyebrow live-design"><i class="section-mark"></i> Ibex <span> / </span> IHP SG13G2</div>
+          <a class="muted-link" href={docs + 'verification/'} aria-label="Verification methodology" title="Verification methodology">
+            <Fingerprint size={17} aria-hidden="true" /><span>Verification methodology</span><ArrowUpRight size={13} aria-hidden="true" />
+          </a>
+        </div>
+      </header>
+      <Cockpit client:load />
+    </section>
     <section class="hero">
       <div class="shell">
         <div class="hero-grid">
           <div class="hero-copy">
             <div class="eyebrow"><Cpu size={16} aria-hidden="true" /> Open-source RTL to GDS</div>
-            <h1>Better tools.<br /><span>Faster chip design.</span></h1>
+            <h2>Better tools.<br /><span>Faster chip design.</span></h2>
             <p>Design, verify and optimize silicon with Rust-native tools. Watch an AI agent put the full flow to work on Ibex.</p>
             <div class="hero-actions">
               <a class="button primary" href={docs + 'development/'}>Start building <ArrowUpRight size={18} aria-hidden="true" /></a>
-              <a class="button secondary" href="#live-forge">Explore Live Forge <ArrowDown size={16} aria-hidden="true" /></a>
+              <a class="button secondary" href="#live-forge">Explore Live Forge <ArrowUp size={16} aria-hidden="true" /></a>
             </div>
           </div>
           <figure class="hero-die">
             <div class="hero-die-art">
-              <img src={asset('media/ibex-ihp-rusteda.webp')} alt="GDS layout of the published RustEDA Ibex plus SRAM benchmark, showing two memory banks above the routed core" width="760" height="683" fetchpriority="high" />
+              <img src={asset('media/ibex-ihp-rusteda.webp')} alt="GDS layout of the published RustEDA Ibex plus SRAM benchmark, showing two memory banks above the routed core" width="760" height="683" loading="lazy" decoding="async" fetchpriority="low" />
               <span class="die-reticle reticle-tl" aria-hidden="true"></span>
               <span class="die-reticle reticle-tr" aria-hidden="true"></span>
               <span class="die-reticle reticle-bl" aria-hidden="true"></span>
@@ -79,13 +91,6 @@ const links = [
           ))}
         </div>
       </div>
-    </section>
-    <section id="live-forge" class="section shell">
-      <header class="section-header live-header">
-        <div><div class="eyebrow"><i class="section-mark"></i> Ibex <span> / </span> IHP SG13G2</div><h2>Live Forge</h2></div>
-        <a class="muted-link" href={docs + 'verification/'}><Fingerprint size={17} aria-hidden="true" /> Verification methodology <ArrowUpRight size={13} aria-hidden="true" /></a>
-      </header>
-      <Cockpit client:load />
     </section>
     <section id="modules" class="section modules-section">
       <div class="shell">

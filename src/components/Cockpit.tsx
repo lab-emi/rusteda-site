@@ -157,6 +157,12 @@ function Terminal({ feed }: { feed: Feed }) {
   const scroll = useRef<HTMLDivElement>(null);
   const lines = feed.lines.filter((line) => filter === 'all' || line.channel === filter);
   const { context_tokens: tokens, handoff_limit_tokens: limit, handoff_count: handoffs } = feed.snapshot ?? {};
+  const runningStage = feed.snapshot?.pipeline_stages?.findLast((stage) => stage.status === 'running');
+  const activeSeat = feed.snapshot?.agent_seats?.find((seat) => seat.state !== 'idle');
+  const activity = runningStage
+    ? [runningStage.candidate_id, `${stageNames[runningStage.id]} running`].filter(Boolean).join(' · ')
+    : activeSeat && `${activeSeat.role} · ${activeSeat.state}`;
+  const showActivity = filter === 'all' && feed.status === 'LIVE' && activity;
   useEffect(() => { if (follow && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight; }, [lines.length, follow, filter, feed.lines]);
   return <section className="pane terminal-pane">
     <PaneHeader icon={<TerminalSquare size={18} />} title="Agent Terminal">
@@ -167,7 +173,8 @@ function Terminal({ feed }: { feed: Feed }) {
     </div>
     <div className="terminal-log" role="log" aria-live={feed.status === 'LIVE' ? 'polite' : 'off'} ref={scroll}>
       {lines.length ? lines.map((line, index) => <div className="log-line" key={`${line.ts}-${index}`} data-channel={line.channel}><time>{line.ts?.slice(11, 19) ?? ''}</time><b>{line.channel}</b><span>{line.text}</span></div>)
-        : <p className="terminal-empty"><span aria-hidden="true">›</span> {filter === 'all' ? 'Awaiting agent events.' : 'No events in this channel.'}</p>}
+        : showActivity ? <p className="terminal-activity"><strong>Status</strong> {activity}</p>
+          : <p className="terminal-empty"><span aria-hidden="true">›</span> {filter === 'all' ? 'Awaiting agent events.' : 'No events in this channel.'}</p>}
     </div>
     <div className="context"><span>Context</span><progress value={tokens ?? 0} max={limit || 1} aria-label="Context window used" /><span>{tokens !== undefined && limit ? `${format(tokens, 0)} / ${format(limit, 0)}` : '—'}</span><span>Soft handoffs {handoffs ?? '—'}</span></div>
   </section>;
@@ -349,8 +356,6 @@ export default function Cockpit() {
       <div className="cockpit-strip-detail"><Cpu size={15} /><span>RV32IMC</span>{snapshot?.run_id && <span className="run-id" title={snapshot.run_id}>{snapshot.run_id}</span>}</div>
     </div>
     <div className="cockpit-grid">
-      <Forge feed={feed} selected={report?.candidate_id} choose={choose} replaying={replaying} />
-      <Stats feed={feed} candidate={candidate} choose={choose} />
       <Terminal feed={feed} />
       <section className="pane layout-pane">
         <PaneHeader icon={<Layers3 size={18} />} title="RustLayout">
@@ -369,6 +374,8 @@ export default function Cockpit() {
         </div>
         {showBenchmark && <LayoutView source={asset('benchmarks/ihp-ibex-sram/')} path="layout_manifest.json" benchmark />}
       </section>
+      <Forge feed={feed} selected={report?.candidate_id} choose={choose} replaying={replaying} />
+      <Stats feed={feed} candidate={candidate} choose={choose} />
     </div>
   </div>;
 }

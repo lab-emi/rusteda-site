@@ -25,11 +25,15 @@ test('renders the public page and exercises tools and benchmark controls', async
   page.on('pageerror', (error) => errors.push(error.message));
   page.on('response', (response) => { if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`); });
   await page.goto('');
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText(/Faster chip design/);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Live Forge');
+  await expect(page.locator('.hero').getByRole('heading', { level: 2 })).toHaveText(/Faster chip design/);
   await expect(page.locator('.cockpit .pane')).toHaveCount(4);
-  await expect(page.locator('.hero-die img')).toHaveJSProperty('complete', true);
+  if (archiveIndex.available) await expect(page.locator('.layout-viewport')).toHaveAttribute('data-loaded', 'true');
   await page.evaluate(() => document.fonts.ready);
   await page.screenshot({ path: testInfo.outputPath('page.png') });
+  const heroImage = page.locator('.hero-die img');
+  await heroImage.scrollIntoViewIfNeeded();
+  await expect.poll(() => heroImage.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
   await page.getByRole('link', { name: 'Explore Live Forge' }).click();
   await expect(page.locator('#live-forge')).toBeInViewport();
   await page.screenshot({ path: testInfo.outputPath('cockpit.png') });
@@ -79,6 +83,89 @@ test('renders the public page and exercises tools and benchmark controls', async
     }
   }
   expect(errors).toEqual([]);
+});
+
+test('shows the live terminal and loaded layout on the first viewport', async ({ page }, testInfo) => {
+  if (!external) {
+    await page.route(`${relay}/state`, (route) => route.fulfill({ json: baseline, headers }));
+    await page.route(`${relay}/artifacts/history.json`, (route) => route.fulfill({ json: [], headers }));
+    await page.route(`${relay}/stream`, (route) => route.fulfill({ contentType: 'text/event-stream', headers, body: ': standby\n\n' }));
+  }
+  await page.goto('');
+  await expect(page.locator('#main > section').first()).toHaveAttribute('id', 'live-forge');
+  await expect(page.locator('.cockpit-grid > .pane .pane-header h3')).toHaveText([
+    'Agent Terminal', 'RustLayout', 'Agent Forge', 'Silicon metrics',
+  ]);
+  await expect(page.getByRole('log').locator('.log-line, .terminal-activity').last()).toBeInViewport();
+  await expect(page.locator('.layout-viewport')).toHaveAttribute('data-loaded', 'true');
+  await expect(page.locator('.hero-die img')).toHaveAttribute('loading', 'lazy');
+  await expect(page.locator('.hero-die img')).toHaveAttribute('fetchpriority', 'low');
+  await page.evaluate(() => document.fonts.ready);
+
+  const firstFold = await page.evaluate(() => {
+    const bounds = (selector: string) => {
+      const { top, left, right, bottom, height } = document.querySelector(selector)!.getBoundingClientRect();
+      return { top, left, right, bottom, height };
+    };
+    return {
+      scrollY, height: innerHeight, width: innerWidth,
+      terminal: bounds('.terminal-pane'), log: bounds('.terminal-log'),
+      layout: bounds('.layout-pane'), canvas: bounds('.layout-viewport canvas'),
+      flow: bounds('.forge-pane'),
+    };
+  });
+  expect(firstFold.scrollY).toBe(0);
+  for (const box of [firstFold.terminal, firstFold.layout]) {
+    expect(box.top).toBeGreaterThanOrEqual(0);
+    expect(box.left).toBeGreaterThanOrEqual(0);
+    expect(box.right).toBeLessThanOrEqual(firstFold.width);
+    expect(box.bottom).toBeLessThanOrEqual(firstFold.height);
+  }
+  expect(firstFold.log.height).toBeGreaterThanOrEqual(100);
+  expect(firstFold.canvas.height).toBeGreaterThanOrEqual(200);
+  expect(firstFold.flow.top).toBeGreaterThanOrEqual(Math.max(firstFold.terminal.bottom, firstFold.layout.bottom));
+  if (testInfo.project.name === 'desktop') {
+    expect(firstFold.layout.top).toBe(firstFold.terminal.top);
+    expect(firstFold.layout.left).toBeGreaterThanOrEqual(firstFold.terminal.right);
+  } else {
+    expect(firstFold.layout.top).toBeGreaterThanOrEqual(firstFold.terminal.bottom);
+  }
+  await page.screenshot({ path: testInfo.outputPath('first-fold.png') });
+});
+
+test('shows snapshot activity while the LIVE terminal has no event rows', async ({ page }) => {
+  test.skip(external, 'The quiet LIVE snapshot is local to Playwright');
+  const live = {
+    schema: contract,
+    mode: 'live',
+    run_id: 'ui-quiet-terminal',
+    heartbeat_utc: new Date().toISOString(),
+    iteration: 18,
+    agent_seats: [{ id: 'planner', role: 'Microarchitecture', state: 'thinking' }],
+    pipeline_stages: [{ id: 'signoff', status: 'running', candidate_id: 'C0018' }],
+  };
+  await page.route(`${relay}/state`, (route) => route.fulfill({ json: live, headers }));
+  await page.route(`${relay}/artifacts/history.json`, (route) => route.fulfill({ json: [], headers }));
+  await page.route(`${relay}/stream`, (route) => route.fulfill({ contentType: 'text/event-stream', headers, body: ': quiet\n\n' }));
+
+  await page.goto('');
+  await expect(page.locator('#nav-status')).toHaveText('LIVE · Iter #18');
+  const log = page.getByRole('log');
+  await expect(log.locator('.terminal-activity')).toHaveText('Status C0018 · Signoff running');
+  await expect(log.locator('.terminal-activity')).toBeInViewport();
+  await expect(log.locator('.log-line')).toHaveCount(0);
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+
+  await page.getByRole('button', { name: 'Diff', exact: true }).click();
+  await expect(log).toHaveText(/No events in this channel/);
+  await expect(log.locator('.terminal-activity')).toHaveCount(0);
+  await page.getByRole('button', { name: 'All', exact: true }).click();
+  await expect(log.locator('.terminal-activity')).toHaveText('Status C0018 · Signoff running');
+
+  live.pipeline_stages = [];
+  await page.reload();
+  await expect(log.locator('.terminal-activity')).toHaveText('Status Microarchitecture · thinking');
+  await expect(log.locator('.log-line')).toHaveCount(0);
 });
 
 test('hydrates interactive controls before accepting cold-navigation clicks', async ({ page }) => {
