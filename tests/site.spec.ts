@@ -94,7 +94,7 @@ test('shows the live terminal and loaded layout on the first viewport', async ({
   await page.goto('');
   await expect(page.locator('#main > section').first()).toHaveAttribute('id', 'live-forge');
   await expect(page.locator('.cockpit-grid > .pane .pane-header h3')).toHaveText([
-    'Agent Terminal', 'RustLayout', 'Agent Forge', 'Silicon metrics',
+    'Pi Agent', 'RustLayout', 'Agent Forge', 'Silicon metrics',
   ]);
   await expect(page.getByRole('log').locator('.log-line, .terminal-activity').last()).toBeInViewport();
   await expect(page.locator('.layout-viewport')).toHaveAttribute('data-loaded', 'true');
@@ -166,6 +166,68 @@ test('shows snapshot activity while the LIVE terminal has no event rows', async 
   await page.reload();
   await expect(log.locator('.terminal-activity')).toHaveText('Status Microarchitecture · thinking');
   await expect(log.locator('.log-line')).toHaveCount(0);
+});
+
+test('renders a read-only Pi session from the sanitized event stream', async ({ page }) => {
+  test.skip(external, 'The Pi display fixture is local to Playwright');
+  const stamp = new Date().toISOString();
+  const runId = 'ui-pi-session';
+  const state = {
+    ...baseline,
+    mode: 'live',
+    run_id: runId,
+    heartbeat_utc: stamp,
+    iteration: 21,
+    model_display_name: 'Qwen3.8 Flash Next · Strata IQ3_S',
+    context_tokens: 101242,
+    handoff_limit_tokens: 128000,
+    handoff_count: 17,
+    agent_seats: [{ id: 'agent', role: 'Microarchitecture', state: 'thinking', tokens_per_sec: 278.14 }],
+  };
+  const lines = [
+    { channel: 'thought', level: 'info', text: 'C0021 · evaluating design options from C0008' },
+    { channel: 'thought', level: 'info', text: 'Inspecting the candidate RTL' },
+    { channel: 'diff', level: 'info', text: 'Editing the candidate design' },
+    { channel: 'diff', level: 'info', text: 'Writing candidate design changes' },
+    { channel: 'thought', level: 'info', text: 'Running a workspace command' },
+    { channel: 'thought', level: 'info', text: 'Running a workspace command preview' },
+    { channel: 'diff', level: 'info', text: 'Running a workspace command' },
+    { channel: 'eda', level: 'info', text: 'C0021 · RUSTSYS · running' },
+    { channel: 'gate', level: 'warn', text: 'C0021 · SIGNOFF · fail' },
+  ];
+  await page.route(`${relay}/state`, (route) => route.fulfill({ json: state, headers }));
+  await page.route(`${relay}/artifacts/history.json`, (route) => route.fulfill({ json: [], headers }));
+  await page.route(`${relay}/stream`, (route) => route.fulfill({
+    contentType: 'text/event-stream',
+    headers,
+    body: 'retry: 90000\n\n' + lines.map((line) => relayEvent('terminal_line', runId, stamp, line)).join(''),
+  }));
+
+  await page.goto('');
+  const terminal = page.getByRole('region', { name: 'Pi Agent' });
+  await expect(terminal.getByRole('heading', { name: 'Pi Agent' })).toBeVisible();
+  await expect(terminal.locator('.pi-prompt')).toContainText('Read-only');
+  await expect(terminal.locator('input, textarea, form, [contenteditable], [role="textbox"]')).toHaveCount(0);
+  const log = terminal.getByRole('log');
+  await expect(log.locator('.pi-line-text')).toHaveText(lines.map(({ text }) => text));
+  await expect(log.locator('.log-line').first().locator('time')).toHaveAttribute('datetime', stamp);
+  await expect(log.locator('.pi-tool')).toHaveText(['read', 'edit', 'write', 'bash']);
+  await expect(log.locator('.log-line[data-channel="gate"]')).toHaveAttribute('data-framed', 'true');
+  await expect(log.locator('.log-line[data-channel="gate"]')).toHaveAttribute('data-level', 'warn');
+
+  const footer = terminal.locator('.pi-terminal-footer');
+  for (const value of [runId, state.model_display_name, '101,242 / 128,000', '278.1 tok/s', '17 handoffs']) {
+    await expect(footer).toContainText(value);
+  }
+  await expect(footer.getByRole('progressbar', { name: 'Context before handoff' })).toHaveAttribute('value', '101242');
+
+  await terminal.getByRole('button', { name: 'Gate', exact: true }).click();
+  await expect(log.locator('.log-line')).toHaveCount(1);
+  await expect(log).toContainText('C0021 · SIGNOFF · fail');
+  await terminal.getByRole('button', { name: 'Following' }).click();
+  await expect(terminal.getByRole('button', { name: 'Scroll paused' })).toBeVisible();
+  await terminal.getByRole('button', { name: 'All', exact: true }).click();
+  await expect(log.locator('.log-line')).toHaveCount(lines.length);
 });
 
 test('hydrates interactive controls before accepting cold-navigation clicks', async ({ page }) => {

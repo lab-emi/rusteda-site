@@ -1,10 +1,11 @@
-import { Activity, ChartNoAxesCombined, Cpu, GitBranch, Layers3, Pause, Play, Radio, TerminalSquare } from 'lucide-react';
+import { Activity, ChartNoAxesCombined, Cpu, GitBranch, Layers3, Pause, Play, Radio } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
 import LayoutView from './LayoutView';
+import PiTerminal from './PiTerminal';
 import { asset } from '../lib/site';
-import { applyEvent, format, stageNames, useFeed, type Candidate, type Feed, type Line, type Metrics, type Stage } from '../lib/live';
+import { applyEvent, format, stageNames, useFeed, type Candidate, type Feed, type Metrics, type Stage } from '../lib/live';
 
 function PaneHeader({ icon, title, children }: { icon: React.ReactNode; title: string; children?: React.ReactNode }) {
   return <header className="pane-header"><h3>{icon}{title}</h3>{children}</header>;
@@ -144,39 +145,6 @@ function Forge({ feed, selected, choose, replaying }: { feed: Feed; selected?: s
       </div>
     </div>
     <Lineage items={history} selected={selected} choose={choose} baseline={!!snapshot?.d0_baseline} />
-  </section>;
-}
-
-const filters: { label: string; value: 'all' | Line['channel'] }[] = [
-  { label: 'All', value: 'all' }, { label: 'Thought', value: 'thought' }, { label: 'Diff', value: 'diff' },
-  { label: 'EDA', value: 'eda' }, { label: 'Gate', value: 'gate' },
-];
-function Terminal({ feed }: { feed: Feed }) {
-  const [filter, setFilter] = useState('all');
-  const [follow, setFollow] = useState(true);
-  const scroll = useRef<HTMLDivElement>(null);
-  const lines = feed.lines.filter((line) => filter === 'all' || line.channel === filter);
-  const { context_tokens: tokens, handoff_limit_tokens: limit, handoff_count: handoffs } = feed.snapshot ?? {};
-  const runningStage = feed.snapshot?.pipeline_stages?.findLast((stage) => stage.status === 'running');
-  const activeSeat = feed.snapshot?.agent_seats?.find((seat) => seat.state !== 'idle');
-  const activity = runningStage
-    ? [runningStage.candidate_id, `${stageNames[runningStage.id]} running`].filter(Boolean).join(' · ')
-    : activeSeat && `${activeSeat.role} · ${activeSeat.state}`;
-  const showActivity = filter === 'all' && feed.status === 'LIVE' && activity;
-  useEffect(() => { if (follow && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight; }, [lines.length, follow, filter, feed.lines]);
-  return <section className="pane terminal-pane">
-    <PaneHeader icon={<TerminalSquare size={18} />} title="Agent Terminal">
-      <button className="mini-toggle" aria-pressed={follow} onClick={() => setFollow(!follow)}>{follow ? 'Following' : 'Scroll paused'}</button>
-    </PaneHeader>
-    <div className="segmented terminal-filters" aria-label="Terminal channel">
-      {filters.map(({ label, value }) => <button key={value} aria-pressed={value === filter} onClick={() => setFilter(value)}>{label}</button>)}
-    </div>
-    <div className="terminal-log" role="log" aria-live={feed.status === 'LIVE' ? 'polite' : 'off'} ref={scroll}>
-      {lines.length ? lines.map((line, index) => <div className="log-line" key={`${line.ts}-${index}`} data-channel={line.channel}><time>{line.ts?.slice(11, 19) ?? ''}</time><b>{line.channel}</b><span>{line.text}</span></div>)
-        : showActivity ? <p className="terminal-activity"><strong>Status</strong> {activity}</p>
-          : <p className="terminal-empty"><span aria-hidden="true">›</span> {filter === 'all' ? 'Awaiting agent events.' : 'No events in this channel.'}</p>}
-    </div>
-    <div className="context"><span>Context</span><progress value={tokens ?? 0} max={limit || 1} aria-label="Context window used" /><span>{tokens !== undefined && limit ? `${format(tokens, 0)} / ${format(limit, 0)}` : '—'}</span><span>Soft handoffs {handoffs ?? '—'}</span></div>
   </section>;
 }
 
@@ -356,7 +324,7 @@ export default function Cockpit() {
       <div className="cockpit-strip-detail"><Cpu size={15} /><span>RV32IMC</span>{snapshot?.run_id && <span className="run-id" title={snapshot.run_id}>{snapshot.run_id}</span>}</div>
     </div>
     <div className="cockpit-grid">
-      <Terminal feed={feed} />
+      <PiTerminal feed={feed} />
       <section className="pane layout-pane">
         <PaneHeader icon={<Layers3 size={18} />} title="RustLayout">
           <span className={!showBenchmark && partial ? 'pane-meta partial-layout' : 'pane-meta'} title={showBenchmark ? undefined : partial?.summary}>
