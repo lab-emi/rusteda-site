@@ -427,3 +427,98 @@ test('selects the qualified carry-prefix candidate and renders its measured XOR'
   }
   expect(errors).toEqual([]);
 });
+
+test('opens the receipt-backed SRAM benchmark without changing the core selection', async ({ page, request, baseURL }, testInfo) => {
+  test.skip(!archiveIndex.available || !baseURL, 'No core archive is bundled');
+  if (!external) {
+    await page.route(`${relay}/state`, (route) => route.fulfill({ json: baseline, headers }));
+    await page.route(`${relay}/artifacts/history.json`, (route) => route.fulfill({ json: [], headers }));
+    await page.route(`${relay}/stream`, (route) => route.fulfill({ contentType: 'text/event-stream', headers, body: ': standby\n\n' }));
+  }
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
+  page.on('response', (response) => { if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`); });
+
+  const manifestURL = new URL('benchmarks/ihp-ibex-sram/layout_manifest.json', baseURL);
+  const response = await request.get(manifestURL.href);
+  expect(response.ok()).toBe(true);
+  const manifest = await response.json();
+  expect(manifest.dataset).toBe('published-render');
+  expect(manifest.preview_size_px).toEqual([760, 683]);
+  expect(manifest.sram_macros.map(({ label }: { label: string }) => label)).toEqual(['Instruction SRAM', 'Data SRAM']);
+  const preview = await request.get(new URL(manifest.preview_webp, manifestURL).href);
+  expect(preview.ok()).toBe(true);
+  expect(createHash('sha256').update(await preview.body()).digest('hex')).toBe(manifest.provenance.preview_sha256);
+  const receipt = await request.get(new URL(manifest.receipt_url, manifestURL).href);
+  expect(receipt.ok()).toBe(true);
+  expect(createHash('sha256').update(await receipt.body()).digest('hex')).toBe(manifest.provenance.receipt_sha256);
+
+  await page.goto('');
+  const baselineRow = page.locator('.lineage-graph').getByRole('button', { name: 'D0', exact: true });
+  if (!await baselineRow.count() && await page.getByRole('button', { name: 'All candidates' }).count()) {
+    await page.getByRole('button', { name: 'All candidates' }).click();
+  }
+  await baselineRow.click();
+  await expect(page.locator('.stats-pane .pane-header .pane-meta')).toHaveText('D0 vs D0');
+  const layout = page.locator('.layout-pane');
+  const viewer = layout.locator('.layout-viewport:visible');
+  await expect(viewer).toHaveAttribute('data-loaded', 'true');
+  const gds = layout.getByRole('link', { name: '.gds', exact: true });
+  const baselineDownload = await gds.getAttribute('href');
+  await layout.getByRole('button', { name: 'XOR vs D0', exact: true }).click();
+  await layout.getByRole('button', { name: 'Zoom in', exact: true }).click();
+  await expect(viewer).toHaveAttribute('data-zoom', '1.414');
+
+  const benchmark = layout.getByRole('button', { name: 'Ibex + SRAM', exact: true });
+  const core = layout.getByRole('button', { name: 'Core candidate', exact: true });
+  await benchmark.click();
+  await expect(benchmark).toHaveAttribute('aria-pressed', 'true');
+  await expect(viewer).toHaveAttribute('data-loaded', 'true');
+  await expect(layout.locator('.pane-header .pane-meta')).toHaveText('IHP SG13G2');
+  await expect(layout.getByRole('link', { name: 'Receipt', exact: true })).toHaveAttribute('href',
+    new URL(manifest.receipt_url, manifestURL).href);
+  await expect(layout.getByRole('button', { name: 'XOR vs D0', exact: true })).toHaveCount(0);
+  await expect(baselineRow).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.stats-pane .pane-header .pane-meta')).toHaveText('D0 vs D0');
+
+  await expect(layout.locator('.layout-footer:visible')).toContainText('Published render');
+  await expect(layout.getByRole('link', { name: '.gds', exact: true })).toHaveCount(0);
+  await expect(layout.getByRole('link', { name: '.rlay', exact: true })).toHaveCount(0);
+  await expect(layout.getByRole('button', { name: 'Critical path', exact: true })).toHaveCount(0);
+  await expect(layout.getByRole('checkbox')).toHaveCount(0);
+  await layout.evaluate((node) => node.scrollIntoView({ block: 'end' }));
+  await page.screenshot({ path: testInfo.outputPath('sram-benchmark.png') });
+
+  const banks = layout.getByRole('group', { name: 'SRAM banks' });
+  const instruction = banks.getByRole('button', { name: 'Instruction SRAM', exact: true });
+  const data = banks.getByRole('button', { name: 'Data SRAM', exact: true });
+  const image = () => viewer.locator('canvas').evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
+  const overview = await image();
+  await instruction.click();
+  await expect(instruction).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(async () => Number(await viewer.getAttribute('data-zoom'))).toBeGreaterThan(1);
+  await expect.poll(image).not.toBe(overview);
+  const instructionBank = await image();
+  await page.screenshot({ path: testInfo.outputPath('sram-instruction.png') });
+
+  await data.click();
+  await expect(data).toHaveAttribute('aria-pressed', 'true');
+  await expect(instruction).toHaveAttribute('aria-pressed', 'false');
+  await expect.poll(image).not.toBe(instructionBank);
+  await page.screenshot({ path: testInfo.outputPath('sram-data.png') });
+  await data.click();
+  await expect(data).toHaveAttribute('aria-pressed', 'false');
+  await expect(viewer).toHaveAttribute('data-zoom', '1.000');
+
+  await core.click();
+  await expect(core).toHaveAttribute('aria-pressed', 'true');
+  await expect(layout.getByRole('button', { name: 'XOR vs D0', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(viewer).toHaveAttribute('data-zoom', '1.414');
+  await expect(gds).toHaveAttribute('href', baselineDownload!);
+
+  await benchmark.click();
+  await baselineRow.click();
+  await expect(core).toHaveAttribute('aria-pressed', 'true');
+  expect(errors).toEqual([]);
+});

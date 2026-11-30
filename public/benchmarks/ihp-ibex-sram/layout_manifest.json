@@ -1,0 +1,35 @@
+{
+  "dataset": "published-render",
+  "candidate_id": "IHP-IBEX-SRAM",
+  "die_bbox_um": [0, 0, 1100, 1000],
+  "die_area_um2": 1100000,
+  "stdcell_area_um2": 187585.1712,
+  "layers": [],
+  "preview_webp": "../../media/ibex-ihp-rusteda.webp",
+  "preview_size_px": [760, 683],
+  "receipt_url": "../../receipts/ibex-layout-pair.json",
+  "sram_macros": [
+    {
+      "id": "u_imem",
+      "label": "Instruction SRAM",
+      "master": "RM_IHPSG13_1P_1024x32_c2_bm_bist",
+      "capacity_kib": 4,
+      "bbox_px": [62, 24, 347, 253]
+    },
+    {
+      "id": "u_dmem",
+      "label": "Data SRAM",
+      "master": "RM_IHPSG13_1P_1024x32_c2_bm_bist",
+      "capacity_kib": 4,
+      "bbox_px": [412, 24, 698, 253]
+    }
+  ],
+  "provenance": {
+    "source_figure": "https://github.com/lab-emi/RustEDA/blob/4370b4ecfd6b2d60414663387c723c723e5292e7/docs/benchmarks/figures/ibex-ihp-20261110.png",
+    "source_figure_sha256": "44aee77dd3a3b20399b36cac2cb802fd977d095bfb62b5dfbced8d8fcb778030",
+    "receipt_sha256": "18b07f462bb2c8897ca4ce4f56065cd3cc22aa2679dba98b6e3c1a31f0ceb7bc",
+    "source_gds_sha256": "e6438e8473913661cb29b3d303edc79b8f36584d376f4098300d726aa67bdb42",
+    "preview_sha256": "6db7d16f358e14c5465116769dc7321fc096dcfaa54d74e04ddc793ac0831068",
+    "region_coordinates": "Bounding regions measured in the published WebP crop"
+  }
+}

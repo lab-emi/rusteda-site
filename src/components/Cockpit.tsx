@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
 import LayoutView from './LayoutView';
+import { asset } from '../lib/site';
 import { applyEvent, format, stageNames, useFeed, type Candidate, type Feed, type Line, type Metrics, type Stage } from '../lib/live';
 
 function PaneHeader({ icon, title, children }: { icon: React.ReactNode; title: string; children?: React.ReactNode }) {
@@ -308,6 +309,9 @@ export default function Cockpit() {
 
   const { snapshot, status } = feed;
   const [selection, setSelection] = useState<{ id: string; source: string }>();
+  const [showBenchmark, setShowBenchmark] = useState(false);
+  const [layoutControlsReady, setLayoutControlsReady] = useState(false);
+  useEffect(() => setLayoutControlsReady(true), []);
   const runSource = JSON.stringify([feed.source, snapshot?.run_id]);
   const selected = selection?.source === runSource ? selection?.id : undefined;
   const champion = snapshot?.champion ?? undefined;
@@ -317,7 +321,10 @@ export default function Cockpit() {
   const partial = !candidate && !snapshot?.d0_baseline && !selected ? snapshot?.archive_layout : undefined;
   const report = candidate ?? (snapshot?.d0_baseline ? { candidate_id: 'D0', ...snapshot.d0_baseline } : partial ?? undefined);
   const manifestPath = selected && selected !== 'D0' ? candidate?.layout_manifest_url : report?.layout_manifest_url ?? snapshot?.d0_baseline?.layout_manifest_url;
-  const choose = (id: string) => setSelection({ id, source: runSource });
+  const choose = (id: string) => {
+    setSelection({ id, source: runSource });
+    setShowBenchmark(false);
+  };
 
   useEffect(() => {
     const nav = document.getElementById('nav-status');
@@ -347,9 +354,20 @@ export default function Cockpit() {
       <Terminal feed={feed} />
       <section className="pane layout-pane">
         <PaneHeader icon={<Layers3 size={18} />} title="RustLayout">
-          <span className={partial ? 'pane-meta partial-layout' : 'pane-meta'} title={partial?.summary}>{partial ? `${partial.candidate_id} · UNQUALIFIED` : report?.candidate_id ?? 'GDS workbench'}</span>
+          <span className={!showBenchmark && partial ? 'pane-meta partial-layout' : 'pane-meta'} title={showBenchmark ? undefined : partial?.summary}>
+            {showBenchmark ? 'IHP SG13G2' : partial ? `${partial.candidate_id} · UNQUALIFIED` : report?.candidate_id ?? 'GDS workbench'}
+          </span>
         </PaneHeader>
-        <LayoutView source={feed.source} path={manifestPath} candidate={report} />
+        <div className="layout-source">
+          <div className="segmented" role="group" aria-label="Layout design">
+            <button type="button" disabled={!layoutControlsReady} aria-pressed={!showBenchmark} onClick={() => setShowBenchmark(false)}>Core candidate</button>
+            <button type="button" disabled={!layoutControlsReady} aria-pressed={showBenchmark} onClick={() => setShowBenchmark(true)}>Ibex + SRAM</button>
+          </div>
+        </div>
+        <div className="layout-dataset" hidden={showBenchmark}>
+          <LayoutView source={feed.source} path={manifestPath} candidate={report} />
+        </div>
+        {showBenchmark && <LayoutView source={asset('benchmarks/ihp-ibex-sram/')} path="layout_manifest.json" benchmark />}
       </section>
     </div>
   </div>;
