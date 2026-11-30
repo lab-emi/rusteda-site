@@ -5,6 +5,8 @@ const maxStateBytes = 15 * 1024;
 const maxBatchBytes = 64 * 1024;
 const maxArtifactBytes = 95 * 1024 * 1024;
 const maxReplay = 128;
+const volatileState = ["heartbeat_utc", "mode", "iteration", "context_tokens", "handoff_count",
+  "agent_seats", "pipeline_stages"];
 const textEncoder = new TextEncoder();
 const eventTypes = new Set([
   "seat_update", "stage_pulse", "terminal_line",
@@ -62,7 +64,8 @@ function validBatch(value) {
   if (!object(value) || value.schema !== schema
       || !boundedText(value.batch_id, 96) || !/^[\w-]+$/.test(value.batch_id)
       || !Array.isArray(value.events) || value.events.length > 100
-      || !object(value.state)) return false;
+      || !object(value.state) || (value.pulse !== undefined && value.pulse !== true)
+      || (value.pulse && value.history_key !== undefined)) return false;
   const state = value.state;
   if (state.schema !== schema || !["live", "standby"].includes(state.mode)
       || !boundedText(state.run_id, 80) || !/^[\w-]+$/.test(state.run_id)
@@ -287,25 +290,38 @@ export class LiveForge extends DurableObject {
     if (url.pathname !== "/_publish" || request.method !== "POST") return error("Unknown route", 404);
     const batch = await request.json();
     const result = await this.ctx.blockConcurrencyWhile(async () => {
-      const keys = await store.get(["state", "seen-batches", "ring", "sequence"]);
+      const keys = await store.get(["state", "seen-batches", "ring", "sequence", "committed-heartbeat"]);
       const seen = keys.get("seen-batches") || [];
       if (seen.includes(batch.batch_id)) return { events: [], duplicate: true };
       const prior = keys.get("state");
-      if (prior && Date.parse(prior.heartbeat_utc) > Date.parse(batch.state.heartbeat_utc)) {
+      const sameRun = prior?.run_id === batch.state.run_id;
+      const nextHeartbeat = Date.parse(batch.state.heartbeat_utc);
+      const priorHeartbeat = Date.parse(prior?.heartbeat_utc);
+      const priorStart = Date.parse(prior?.started_utc);
+      const nextStart = Date.parse(batch.state.started_utc);
+      if (batch.pulse ? (!sameRun || nextHeartbeat < priorHeartbeat)
+        : prior && (!sameRun && (nextHeartbeat < priorHeartbeat || nextStart < priorStart)
+          || sameRun && nextHeartbeat < Date.parse(keys.get("committed-heartbeat")))) {
         return { events: [], reason: "Stale snapshot" };
       }
+      const project = (saved, latest) => ({
+        ...saved, ...Object.fromEntries(volatileState.filter((key) => key in latest).map((key) => [key, latest[key]])),
+      });
+      const state = batch.pulse ? project(prior, batch.state)
+        : sameRun && nextHeartbeat < priorHeartbeat ? project(batch.state, prior) : batch.state;
       let sequence = keys.get("sequence") || 0;
-      const events = batch.events.map((event) => ({ ...event, id: ++sequence }));
-      const ring = [...(keys.get("ring") || []), ...events].slice(-maxReplay);
+      const events = batch.events.map((event) => ({ ...event, run_id: state.run_id, id: ++sequence }));
+      const ring = [...(sameRun ? keys.get("ring") || [] : []), ...events].slice(-maxReplay);
       while (textEncoder.encode(JSON.stringify(ring)).length > 96 * 1024) ring.shift();
       const updates = new Map([
-        ["state", batch.state],
+        ["state", state],
         ["seen-batches", [...seen, batch.batch_id].slice(-512)],
         ["ring", ring],
         ["sequence", sequence],
       ]);
-      if (batch.history_key || prior?.run_id !== batch.state.run_id) {
-        updates.set("history-key", batch.history_key || null);
+      if (!batch.pulse) {
+        updates.set("committed-heartbeat", batch.state.heartbeat_utc);
+        if (batch.history_key || !sameRun) updates.set("history-key", batch.history_key || null);
       }
       await store.put(Object.fromEntries(updates));
       this.broadcast(events);

@@ -161,17 +161,20 @@ function updated<T extends { id: string }>(items: T[] | undefined, entry: T) {
 }
 
 export function applyEvent(current: Feed, message: RecordEvent, type = message.type): Feed {
-  if (!current.snapshot) return current;
+  if (!current.snapshot || (message.run_id && message.run_id !== current.snapshot.run_id)) return current;
   const entry = (message.data ?? message) as RecordEvent;
   const next = { ...current, snapshot: { ...current.snapshot } };
   switch (type) {
-    case 'heartbeat':
-      if (entry.heartbeat_utc || entry.ts) next.snapshot.heartbeat_utc = entry.heartbeat_utc ?? entry.ts;
+    case 'heartbeat': {
+      const heartbeat = entry.heartbeat_utc ?? entry.ts;
+      if (heartbeat && next.snapshot.heartbeat_utc && Date.parse(heartbeat) < Date.parse(next.snapshot.heartbeat_utc)) return current;
+      if (heartbeat) next.snapshot.heartbeat_utc = heartbeat;
       if (entry.mode) next.snapshot.mode = entry.mode;
       if (entry.iteration !== undefined) next.snapshot.iteration = entry.iteration;
       if (entry.context_tokens !== undefined) next.snapshot.context_tokens = entry.context_tokens;
       if (entry.handoff_count !== undefined) next.snapshot.handoff_count = entry.handoff_count;
       break;
+    }
     case 'seat_update': {
       const seat = entry.seat ?? entry as unknown as Seat;
       if (seat.id && seat.state) next.snapshot.agent_seats = updated(next.snapshot.agent_seats, seat);
@@ -193,7 +196,7 @@ export function applyEvent(current: Feed, message: RecordEvent, type = message.t
     case 'champion_promoted': {
       const champion = entry.candidate ?? entry.champion ?? entry as unknown as Candidate;
       if (champion.candidate_id) {
-        next.snapshot.champion = champion;
+        if ((champion.fom ?? 0) >= (next.snapshot.champion?.fom ?? 0)) next.snapshot.champion = champion;
         next.history = candidateList(next.history, champion);
       }
     }
@@ -245,7 +248,11 @@ export function useFeed() {
     function receive(event: Event) {
       try {
         const message = JSON.parse((event as MessageEvent<string>).data) as RecordEvent;
-        if (!lastRemote.snapshot || (message.schema && message.schema !== schema)) return;
+        if (message.schema && message.schema !== schema) return;
+        if (!lastRemote.snapshot || (message.run_id && message.run_id !== lastRemote.snapshot.run_id)) {
+          void poll();
+          return;
+        }
         const next = applyEvent(lastRemote, message, event.type);
         next.status = fresh(next.snapshot) ? 'LIVE' : 'ARCHIVE REPLAY';
         setRemote(next);

@@ -308,7 +308,8 @@ export default function Cockpit() {
 
   const { snapshot, status } = feed;
   const [selection, setSelection] = useState<{ id: string; source: string }>();
-  const selected = selection?.source === feed.source ? selection?.id : undefined;
+  const runSource = JSON.stringify([feed.source, snapshot?.run_id]);
+  const selected = selection?.source === runSource ? selection?.id : undefined;
   const champion = snapshot?.champion ?? undefined;
   const candidate = selected === 'D0' && snapshot?.d0_baseline
     ? { candidate_id: 'D0', ...snapshot.d0_baseline }
@@ -316,7 +317,7 @@ export default function Cockpit() {
   const partial = !candidate && !snapshot?.d0_baseline && !selected ? snapshot?.archive_layout : undefined;
   const report = candidate ?? (snapshot?.d0_baseline ? { candidate_id: 'D0', ...snapshot.d0_baseline } : partial ?? undefined);
   const manifestPath = selected && selected !== 'D0' ? candidate?.layout_manifest_url : report?.layout_manifest_url ?? snapshot?.d0_baseline?.layout_manifest_url;
-  const choose = (id: string) => setSelection({ id, source: feed.source });
+  const choose = (id: string) => setSelection({ id, source: runSource });
 
   useEffect(() => {
     const nav = document.getElementById('nav-status');

@@ -152,6 +152,64 @@ test('receives local SSE fixture updates and clears the live indicator when the 
   await expect(page.locator('#nav-status')).toHaveText('ARCHIVE REPLAY');
 });
 
+function relayEvent(type: string, runId: string, stamp: string, fields: object) {
+  return `event: ${type}\ndata: ${JSON.stringify({ schema: contract, type, run_id: runId, ts: stamp, ...fields })}\n\n`;
+}
+
+test('run isolation excludes prior-run SSE from the current cockpit', async ({ page }) => {
+  test.skip(external, 'Fixture routes are local to Playwright');
+  const stamp = new Date().toISOString();
+  const currentRun = 'ui-test-current-run';
+  const priorRun = 'ui-test-prior-run';
+  const champion = { candidate_id: 'CURRENT', iter: 3, parent_id: 'D0', status: 'qualified', fom: 1.02 };
+  const prior = { candidate_id: 'PRIOR', iter: 7, parent_id: 'D0', status: 'qualified', fom: 1.25 };
+  const state = {
+    ...baseline, mode: 'live', run_id: currentRun, heartbeat_utc: stamp, iteration: 3, d0_baseline: { fom: 1 }, champion,
+    pipeline_stages: [{ id: 'rustsys', status: 'running', candidate_id: champion.candidate_id }],
+  };
+  await page.route(`${relay}/state`, (route) => route.fulfill({ headers, json: state }));
+  await page.route(`${relay}/artifacts/history.json`, (route) => route.fulfill({ headers, json: [champion] }));
+  await page.route(`${relay}/stream`, (route) => route.fulfill({
+    headers, contentType: 'text/event-stream',
+    body: 'retry: 90000\n\n' +
+      relayEvent('terminal_line', priorRun, stamp, { text: 'Prior-run QA line', channel: 'eda', level: 'info' }) +
+      relayEvent('stage_pulse', priorRun, stamp, { stage: { id: 'rustsys', status: 'fail', candidate_id: prior.candidate_id } }) +
+      relayEvent('candidate_result', priorRun, stamp, { candidate: prior }) +
+      relayEvent('champion_promoted', priorRun, stamp, { candidate: prior }) +
+      relayEvent('terminal_line', currentRun, stamp, { text: 'Current-run QA marker', channel: 'eda', level: 'info' }),
+  }));
+  await page.goto('');
+  await expect(page.getByRole('log')).toContainText('Current-run QA marker');
+  await expect(page.getByRole('log')).not.toContainText('Prior-run QA line');
+  await expect(page.getByRole('button', { name: 'CURRENT', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'PRIOR', exact: true })).toHaveCount(0);
+  await expect(page.locator('.stage[data-stage="running"]')).toHaveText(/RustSys.*CURRENT/);
+  await expect(page.locator('.stats-pane .pane-meta')).toHaveText('CURRENT vs D0');
+  await expect(page.locator('#nav-status')).toHaveText('LIVE · Iter #3 · 1.02×');
+});
+
+test('heartbeat freshness survives same-run SSE with an expired timestamp', async ({ page }) => {
+  test.skip(external, 'Fixture routes are local to Playwright');
+  const now = new Date();
+  await page.clock.install({ time: now });
+  const stamp = now.toISOString();
+  const expired = new Date(now.getTime() - 120_000).toISOString();
+  const runId = 'ui-test-heartbeat';
+  const state = { ...baseline, mode: 'live', run_id: runId, heartbeat_utc: stamp, iteration: 8 };
+  await page.route(`${relay}/state`, (route) => route.fulfill({ headers, json: state }));
+  await page.route(`${relay}/artifacts/history.json`, (route) => route.fulfill({ headers, json: [] }));
+  await page.route(`${relay}/stream`, (route) => route.fulfill({
+    headers, contentType: 'text/event-stream',
+    body: 'retry: 90000\n\n' +
+      relayEvent('heartbeat', runId, expired, { mode: 'live', iteration: 1, heartbeat_utc: expired }) +
+      relayEvent('terminal_line', runId, stamp, { text: 'After-heartbeat QA marker', channel: 'eda', level: 'info' }),
+  }));
+  await page.goto('');
+  await expect(page.getByRole('log')).toContainText('After-heartbeat QA marker');
+  await page.clock.runFor(1_100);
+  await expect(page.locator('#nav-status')).toHaveText('LIVE · Iter #8');
+});
+
 test('renders the bundled archive and verifies both D0 downloads', async ({ page, request, baseURL }, testInfo) => {
   test.skip(!archiveIndex.available || !baseURL, 'No D0 archive is bundled');
   if (!external) {

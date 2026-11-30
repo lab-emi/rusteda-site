@@ -276,8 +276,8 @@ export default function LayoutView({ source, path, candidate }: { source: string
       <aside className="layout-layers" aria-label="Layout layers">
         <span>Layers</span>
         {layers.length ? layers.map((layer) => <label key={layer.name} title={layer.shape_count === undefined ? layer.name : `${layer.name} · ${format(layer.shape_count, 0)} shapes`}>
-          <input type="checkbox" checked={!hidden.has(layer.name)} disabled={activeMode === 'xor'} onChange={() => toggle(layer.name)} />
-          <i style={{ backgroundColor: layer.color }}></i><span>{layer.name}</span>
+          <input type="checkbox" aria-label={layer.name} checked={!hidden.has(layer.name)} disabled={activeMode === 'xor'} onChange={() => toggle(layer.name)} />
+          <i style={{ backgroundColor: layer.color }}></i><span>{layer.name === 'Polysilicon' ? 'Poly' : layer.name.replace(/^Top Metal /, 'Top M')}</span>
         </label>) : <small>Unavailable</small>}
       </aside>
       <div className="layout-viewport" ref={viewport} data-loaded={imageReady} data-zoom={view.zoom.toFixed(3)} data-manifest={!!manifest} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={(event) => pointer.current.delete(event.pointerId)} onPointerCancel={(event) => pointer.current.delete(event.pointerId)} onLostPointerCapture={(event) => pointer.current.delete(event.pointerId)}>

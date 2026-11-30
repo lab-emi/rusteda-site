@@ -131,6 +131,31 @@ test("loopback Worker authentication, immutable R2, SSE/WS and snapshot", async 
     const replay = resumed.body.getReader();
     assert.equal((await readEvent(replay, "heartbeat")).id, 1);
     await replay.cancel();
+
+    // A heartbeat while a later asset batch is staging leaves references available.
+    const ahead = new Date(Date.parse(ts) + 2000).toISOString();
+    const pulse = await publish({ ...state, heartbeat_utc: ahead, iteration: 2 }, events, {
+      batch_id: "relay-test-pulse", pulse: true,
+    });
+    assert.equal(pulse.status, 200);
+    const committed = await publish({ ...state, heartbeat_utc: new Date(Date.parse(ts) + 1000).toISOString() },
+      events, { batch_id: "relay-test-later", history_key: key });
+    assert.equal(committed.status, 200);
+    assert.equal((await (await get("/state")).json()).heartbeat_utc, ahead);
+    assert.equal((await (await get("/artifacts/history.json")).json()).length, 0);
+
+    // A new run cannot inherit the prior run's replay or mutable state.
+    const newRun = "relay-second-fixture";
+    const later = new Date(Date.parse(ts) + 3000).toISOString();
+    assert.equal((await publish({ ...state, run_id: newRun, heartbeat_utc: later }, events, {
+      batch_id: "relay-test-new-run",
+    })).status, 200);
+    assert.equal((await publish(state, events, { batch_id: "relay-test-stale" })).status, 409);
+    const nextStream = (await get("/stream", { headers: { "Last-Event-ID": "0" } })).body.getReader();
+    const nextEvent = await readEvent(nextStream, "heartbeat");
+    assert.equal(nextEvent.run_id, newRun);
+    assert.equal(nextEvent.id, 4);
+    await nextStream.cancel();
   } finally {
     ws.close();
     await reader.cancel();
