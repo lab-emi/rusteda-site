@@ -93,7 +93,7 @@ const links = [
           <div><div class="eyebrow"><i class="section-mark"></i> The toolchain</div><h2>From RTL to GDS.</h2></div>
           <a class="muted-link" href={docs + 'modules/'}>Module documentation <ArrowUpRight size={14} aria-hidden="true" /></a>
         </header>
-        <Modules client:visible />
+        <Modules client:load />
       </div>
     </section>
     <section id="benchmarks" class="section shell">
@@ -101,7 +101,7 @@ const links = [
         <div><div class="eyebrow"><i class="section-mark"></i> Published evidence</div><h2>Benchmark Explorer</h2></div>
         <a class="muted-link" href={docs + 'benchmarks/'}>All benchmarks <ArrowUpRight size={14} aria-hidden="true" /></a>
       </header>
-      <Explorer client:visible />
+      <Explorer client:load />
     </section>
   </main>
   <footer class="footer">

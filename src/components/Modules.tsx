@@ -118,16 +118,18 @@ function ModuleGraphic({ current, value, threeD }: { current: Module; value: num
 }
 
 export default function Modules() {
+  const [hydrated, setHydrated] = useState(false);
   const [active, setActive] = useState(0);
   const [value, setValue] = useState(50);
   const [threeD, setThreeD] = useState(false);
   const current = modules[active];
   const id = useId();
   const isLayout = current.key === 'rustlayout';
+  useEffect(() => setHydrated(true), []);
 
   return <div className="module-board">
     <div className="silicon-bus" aria-label="Silicon pipeline">
-      {modules.map((module, index) => <button type="button" key={module.key} aria-pressed={active === index} onClick={() => { setActive(index); setValue(50); }}>
+      {modules.map((module, index) => <button type="button" key={module.key} disabled={!hydrated} aria-pressed={active === index} onClick={() => { setActive(index); setValue(50); }}>
         <img src={asset(`brand/${module.key}-logo.svg`)} width="40" height="40" loading="lazy" alt="" />
         <span>{module.name}</span>
       </button>)}
@@ -142,7 +144,7 @@ export default function Modules() {
       <div className="module-viz">
         <div className="module-viz-top">
           <span>{isLayout ? 'Published IHP layout pair' : 'Interactive schematic'}</span>
-          {current.key === 'rustrcx' && <div className="segmented" aria-label="Extraction view"><button aria-pressed={!threeD} onClick={() => setThreeD(false)}>2.5D</button><button aria-pressed={threeD} onClick={() => setThreeD(true)}>3D</button></div>}
+          {current.key === 'rustrcx' && <div className="segmented" aria-label="Extraction view"><button disabled={!hydrated} aria-pressed={!threeD} onClick={() => setThreeD(false)}>2.5D</button><button disabled={!hydrated} aria-pressed={threeD} onClick={() => setThreeD(true)}>3D</button></div>}
           {isLayout && <a href={asset('receipts/ibex-layout-pair.json')}>Receipt <ArrowUpRight size={13} aria-hidden="true" /></a>}
         </div>
         <div className="module-image">
@@ -154,7 +156,7 @@ export default function Modules() {
         </div>
         <div className="module-range">
           <label htmlFor={id}>{isLayout ? 'RustEDA' : current.control}</label>
-          <input id={id} type="range" min="0" max="100" value={value} aria-label={current.control} onChange={(event) => setValue(event.currentTarget.valueAsNumber)} />
+          <input id={id} type="range" min="0" max="100" value={value} disabled={!hydrated} aria-label={current.control} onChange={(event) => setValue(event.currentTarget.valueAsNumber)} />
           <span>{isLayout ? 'LibreLane' : <ChevronsRight size={17} aria-hidden="true" />}</span>
         </div>
       </div>

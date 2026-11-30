@@ -30,7 +30,7 @@ function Bars({ item }: { item: Benchmark }) {
   </div>;
 }
 
-function Calculator({ item }: { item?: Benchmark }) {
+function Calculator({ item, hydrated }: { item?: Benchmark; hydrated: boolean }) {
   const [portion, setPortion] = useState(65);
   const [elapsed, setElapsed] = useState<number>();
   const control = useId();
@@ -58,7 +58,7 @@ function Calculator({ item }: { item?: Benchmark }) {
     <div className="calc-multiplier"><strong>{format(mix)}×</strong><span>Projected loop speedup</span></div>
     <div className="calc-range">
       <label htmlFor={control}>Share of reference loop spent in RTL to GDS</label>
-      <input id={control} type="range" min="0" max="100" value={portion} onChange={(event) => setPortion(event.currentTarget.valueAsNumber)} />
+      <input id={control} type="range" min="0" max="100" value={portion} disabled={!hydrated} onChange={(event) => setPortion(event.currentTarget.valueAsNumber)} />
       <output htmlFor={control}>{portion}%</output>
     </div>
     <div className="calc-results">
@@ -70,21 +70,23 @@ function Calculator({ item }: { item?: Benchmark }) {
 }
 
 export default function Explorer() {
+  const [hydrated, setHydrated] = useState(false);
   const [pdk, setPdk] = useState<(typeof pdks)[number]>(pdks[0]);
   const [design, setDesign] = useState<(typeof designs)[number]>(designs[0]);
   const item = benchmarks.find((result) => result.pdk === pdk && result.design === design);
+  useEffect(() => setHydrated(true), []);
   return <div className="explorer">
     <div className="explorer-main">
       <div className="explorer-filters">
         <div className="segmented" aria-label="Process design kit">
-          {pdks.map((choice) => <button aria-pressed={pdk === choice} key={choice} onClick={() => setPdk(choice)}>{choice}</button>)}
+          {pdks.map((choice) => <button disabled={!hydrated} aria-pressed={pdk === choice} key={choice} onClick={() => setPdk(choice)}>{choice}</button>)}
         </div>
         <div className="segmented" aria-label="Benchmark design">
-          {designs.map((choice) => <button aria-pressed={design === choice} key={choice} onClick={() => setDesign(choice)}>{choice}</button>)}
+          {designs.map((choice) => <button disabled={!hydrated} aria-pressed={design === choice} key={choice} onClick={() => setDesign(choice)}>{choice}</button>)}
         </div>
       </div>
       {item ? <Bars item={item} /> : <div className="comparison unavailable"><FileCheck2 size={24} /><h3>{design} · {pdk}</h3><p>No paired receipt has been published for this combination.</p></div>}
     </div>
-    <Calculator item={item} />
+    <Calculator item={item} hydrated={hydrated} />
   </div>;
 }

@@ -81,6 +81,43 @@ test('renders the public page and exercises tools and benchmark controls', async
   expect(errors).toEqual([]);
 });
 
+test('hydrates interactive controls before accepting cold-navigation clicks', async ({ page }) => {
+  let releaseModules: () => void = () => {};
+  const chunks = new Promise<void>((resolve) => { releaseModules = resolve; });
+  await page.route(/\/_astro\/(?:Modules|Explorer)\.[^/]+\.js$/, async (route) => {
+    await chunks;
+    await route.continue();
+  });
+  if (!external) {
+    await page.route(`${relay}/state`, (route) => route.fulfill({ json: baseline, headers }));
+    await page.route(`${relay}/artifacts/history.json`, (route) => route.fulfill({ json: [], headers }));
+    await page.route(`${relay}/stream`, (route) => route.fulfill({ contentType: 'text/event-stream', headers, body: ': standby\n\n' }));
+  }
+  const rustrcx = page.getByRole('button', { name: 'RustRCX', exact: true });
+  const design = page.getByRole('button', { name: 'SHA-256', exact: true });
+  const slider = page.getByRole('slider', { name: 'Share of reference loop spent in RTL to GDS' });
+  try {
+    await page.goto('', { waitUntil: 'commit' });
+    await page.getByRole('link', { name: 'Modules', exact: true }).click();
+    await expect(rustrcx).toBeDisabled();
+    await expect(design).toBeDisabled();
+    await expect(slider).toBeDisabled();
+  } finally {
+    releaseModules();
+  }
+  await rustrcx.click();
+  await expect(rustrcx).toHaveAttribute('aria-pressed', 'true');
+  const mode = page.getByRole('button', { name: '3D', exact: true });
+  await mode.click();
+  await expect(mode).toHaveAttribute('aria-pressed', 'true');
+
+  await page.getByRole('link', { name: 'Benchmarks', exact: true }).click();
+  await design.click();
+  await expect(design).toHaveAttribute('aria-pressed', 'true');
+  await slider.fill('100');
+  await expect(page.locator('.calc-range output')).toHaveText('100%');
+});
+
 test('renders a socket-free QA fixture and exercises GDS interactions', async ({ page, request }) => {
   test.skip(external, 'Fixture routes are local to Playwright');
   const path = 'artifacts/qa/layout_manifest.json';
