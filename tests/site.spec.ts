@@ -235,6 +235,25 @@ test('renders the bundled archive and verifies both D0 downloads', async ({ page
   if (snapshot.archive_layout) {
     await expect(page.locator('.layout-pane .pane-meta')).toHaveText('D0 · UNQUALIFIED');
     await expect(page.locator('.metrics-grid .metric').first().locator('strong')).toHaveText('—');
+  } else {
+    await page.getByRole('button', { name: 'D0', exact: true }).click();
+    await expect(page.locator('.layout-pane .pane-meta')).toHaveText('D0');
+    await expect(page.locator('.stats-pane .pane-meta')).toHaveText('D0 vs D0');
+    expect(snapshot.d0_baseline.fom).toBe(1);
+    expect(Object.values(snapshot.d0_baseline.gates)).not.toContain(false);
+    expect(snapshot.d0_baseline.gds_sha256).toBe(manifest.gds_sha256);
+    for (const [label, field, precision, unit] of [
+      ['FoM', 'fom', 4, '×'], ['IPC', 'ipc', 3, ''], ['Throughput', 'ips_mips', 2, 'MIPS'], ['SS Fmax', 'fmax_ss_mhz', 2, 'MHz'],
+      ['Die area', 'die_area_um2', 0, 'µm²'], ['Transistors', 'transistor_count', 0, ''],
+      ['VCD power', 'power_mw', 3, 'mW'], ['EPI', 'epi_pj', 3, 'pJ/inst'],
+    ] as const) {
+      const value = snapshot.d0_baseline[field];
+      expect(Number.isFinite(value)).toBe(true);
+      const formatted = new Intl.NumberFormat('en-US', { maximumFractionDigits: precision }).format(value);
+      const card = page.locator('.metrics-grid .metric').filter({ has: page.getByText(label, { exact: true }) });
+      await expect(card.locator('strong')).toHaveText([formatted, unit].filter(Boolean).join(' '));
+    }
+    await expect(page.locator('.chart-layer .uplot')).toBeVisible();
   }
   const viewport = page.locator('.layout-viewport');
   await expect(viewport).toHaveAttribute('data-loaded', 'true');
