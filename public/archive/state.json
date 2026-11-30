@@ -1,11 +1,11 @@
 {
   "schema": "rusteda.live.v1",
   "mode": "standby",
-  "run_id": "qualified-archive-f731c04d4668",
-  "started_utc": "2026-11-30T13:01:50.869Z",
-  "heartbeat_utc": "2026-11-30T13:01:50.872Z",
+  "run_id": "qualified-archive-1996c2926ecf",
+  "started_utc": "2026-11-30T13:10:28.712Z",
+  "heartbeat_utc": "2026-11-30T13:10:28.784Z",
   "model_display_name": "",
-  "iteration": 0,
+  "iteration": 1,
   "context_tokens": 0,
   "handoff_limit_tokens": 128000,
   "handoff_count": 0,
@@ -82,7 +82,7 @@
     "parent_id": null,
     "fom": 1,
     "strict_pareto": false,
-    "layout_manifest_url": "/artifacts/runs/qualified-archive-f731c04d4668/candidates/D0/layout_manifest.json",
+    "layout_manifest_url": "/artifacts/runs/qualified-archive-1996c2926ecf/candidates/D0/layout_manifest.json",
     "gates": {
       "antenna": true,
       "drc": true,
@@ -96,7 +96,7 @@
       "vcd_coverage": true
     },
     "gds_sha256": "e69db451353a981f6da4fc0e6480df554fd1ee7adf54579c3518dd6e0e7f61ff",
-    "timestamp_utc": "2026-11-30T13:01:50.680Z",
+    "timestamp_utc": "2026-11-30T13:01:56.995Z",
     "summary": "Frozen upstream Ibex",
     "fmax_ss_mhz": 47.885433080968646,
     "die_area_um2": 847353.8304000001,
@@ -115,7 +115,7 @@
     "parent_id": null,
     "fom": 1,
     "strict_pareto": false,
-    "layout_manifest_url": "/artifacts/runs/qualified-archive-f731c04d4668/candidates/D0/layout_manifest.json",
+    "layout_manifest_url": "/artifacts/runs/qualified-archive-1996c2926ecf/candidates/D0/layout_manifest.json",
     "gates": {
       "antenna": true,
       "drc": true,
@@ -129,7 +129,7 @@
       "vcd_coverage": true
     },
     "gds_sha256": "e69db451353a981f6da4fc0e6480df554fd1ee7adf54579c3518dd6e0e7f61ff",
-    "timestamp_utc": "2026-11-30T13:01:50.680Z",
+    "timestamp_utc": "2026-11-30T13:01:56.995Z",
     "summary": "Frozen upstream Ibex",
     "fmax_ss_mhz": 47.885433080968646,
     "die_area_um2": 847353.8304000001,

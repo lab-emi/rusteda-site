@@ -299,3 +299,94 @@ test('renders the bundled archive and verifies both D0 downloads', async ({ page
   }
   expect(errors).toEqual([]);
 });
+
+test('selects the qualified carry-prefix candidate and renders its measured XOR', async ({ page, request, baseURL }, testInfo) => {
+  test.skip(!archiveIndex.available || !baseURL, 'No design archive is bundled');
+  if (!external) {
+    await page.route(`${relay}/state`, (route) => route.fulfill({ json: baseline, headers }));
+    await page.route(`${relay}/artifacts/history.json`, (route) => route.fulfill({ json: [], headers }));
+    await page.route(`${relay}/stream`, (route) => route.fulfill({ contentType: 'text/event-stream', headers, body: ': standby\n\n' }));
+  }
+
+  const errors: string[] = [];
+  page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('response', (response) => { if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`); });
+  await page.goto('');
+  if (external) {
+    await expect(page.locator('[data-livemode]')).not.toHaveText('STANDBY');
+    test.skip((await page.locator('#nav-status').textContent())?.startsWith('LIVE'), 'Public live feed currently drives the viewport');
+  }
+  await expect(page.locator('#nav-status')).toHaveText('ARCHIVE REPLAY');
+
+  const archive = new URL('archive/', baseURL);
+  const history = await (await request.get(new URL('history.json', archive).href)).json();
+  const candidate = history.find((record: { candidate_id: string }) => record.candidate_id === 'PREFLIGHT-006');
+  expect(candidate).toMatchObject({ candidate_id: 'PREFLIGHT-006', parent_id: 'D0', status: 'qualified' });
+  const manifestURL = new URL(candidate.layout_manifest_url.replace(/^\//, ''), archive);
+  const manifest = await (await request.get(manifestURL.href)).json();
+  const sums = await (await request.get(new URL('SHA256SUMS.txt', archive).href)).text();
+  const tile = manifest.tile_pyramid.url_template.replace('{z}', '0').replace('{x}', '0').replace('{y}', '0');
+  const tileURL = new URL(tile, manifestURL);
+  const xorURL = new URL(manifest.xor_vs_d0_webp, manifestURL);
+  expect(manifest.candidate_id).toBe(candidate.candidate_id);
+  expect(manifest.gds_sha256).toBe(candidate.gds_sha256);
+  expect(manifest.xor_stats.a_only_px).toBeGreaterThan(0);
+  expect(manifest.xor_stats.b_only_px).toBeGreaterThan(0);
+  expect(manifest.xor_stats.iou).toBeGreaterThan(0);
+  expect(manifest.xor_stats.iou).toBeLessThan(1);
+
+  const viewport = page.locator('.layout-viewport');
+  const canvas = viewport.locator('canvas');
+  const roundTrip = () => canvas.evaluate((surface: HTMLCanvasElement) => surface.toDataURL());
+  const pixelsAreDrawn = () => canvas.evaluate((surface: HTMLCanvasElement) => {
+    const rgba = surface.getContext('2d')?.getImageData(0, 0, surface.width, surface.height).data;
+    return rgba !== undefined && rgba.some((value, index) => index % 4 === 3 && value > 0);
+  });
+  await expect(page.locator('.layout-pane .pane-meta')).toHaveText('D0');
+  await expect(viewport).toHaveAttribute('data-loaded', 'true');
+  await expect.poll(pixelsAreDrawn).toBe(true);
+  const baselineImage = await roundTrip();
+  const row = page.getByRole('button', { name: candidate.candidate_id, exact: true });
+  const [candidateTile] = await Promise.all([
+    page.waitForResponse((response) => response.url() === tileURL.href),
+    row.click(),
+  ]);
+  await expect(row).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.layout-pane .pane-meta')).toHaveText(candidate.candidate_id);
+  await expect(page.locator('.stats-pane .pane-meta')).toHaveText(`${candidate.candidate_id} vs D0`);
+  for (const [label, field, precision, unit] of [
+    ['FoM', 'fom', 4, '×'], ['Throughput', 'ips_mips', 2, 'MIPS'], ['SS Fmax', 'fmax_ss_mhz', 2, 'MHz'], ['Transistors', 'transistor_count', 0, ''],
+  ] as const) {
+    const value = new Intl.NumberFormat('en-US', { maximumFractionDigits: precision }).format(candidate[field]);
+    const card = page.locator('.metrics-grid .metric').filter({ has: page.getByText(label, { exact: true }) });
+    await expect(card.locator('strong')).toHaveText([value, unit].filter(Boolean).join(' '));
+  }
+  await expect(viewport).toHaveAttribute('data-loaded', 'true');
+  await expect.poll(roundTrip).not.toBe(baselineImage);
+  await expect.poll(pixelsAreDrawn).toBe(true);
+  const candidateImage = await roundTrip();
+  await page.locator('.layout-pane').evaluate((pane) => pane.scrollIntoView({ block: 'end' }));
+  await page.screenshot({ path: testInfo.outputPath('candidate-layout.png') });
+
+  const xor = page.getByRole('button', { name: 'XOR vs D0' });
+  const [candidateDiff] = await Promise.all([
+    page.waitForResponse((response) => response.url() === xorURL.href),
+    xor.click(),
+  ]);
+  await expect(xor).toHaveAttribute('aria-pressed', 'true');
+  const iou = new Intl.NumberFormat('en-US', { maximumFractionDigits: 4 }).format(manifest.xor_stats.iou);
+  await expect(page.locator('.layout-footer')).toContainText(`IoU ${iou}`);
+  await expect.poll(roundTrip).not.toBe(candidateImage);
+  await expect.poll(pixelsAreDrawn).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath('candidate-xor.png') });
+
+  for (const response of [candidateTile, candidateDiff]) {
+    const path = new URL(response.url()).pathname.slice(archive.pathname.length);
+    const digest = sums.split('\n').find((line) => line.endsWith(`  ${path}`))?.split(' ')[0];
+    expect(response.ok()).toBe(true);
+    expect(digest).toMatch(/^[0-9a-f]{64}$/);
+    expect(createHash('sha256').update(await response.body()).digest('hex')).toBe(digest);
+  }
+  expect(errors).toEqual([]);
+});

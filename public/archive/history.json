@@ -4,7 +4,7 @@
     "parent_id": null,
     "fom": 1,
     "strict_pareto": false,
-    "layout_manifest_url": "/artifacts/runs/qualified-archive-f731c04d4668/candidates/D0/layout_manifest.json",
+    "layout_manifest_url": "/artifacts/runs/qualified-archive-1996c2926ecf/candidates/D0/layout_manifest.json",
     "gates": {
       "antenna": true,
       "drc": true,
@@ -18,7 +18,7 @@
       "vcd_coverage": true
     },
     "gds_sha256": "e69db451353a981f6da4fc0e6480df554fd1ee7adf54579c3518dd6e0e7f61ff",
-    "timestamp_utc": "2026-11-30T13:01:50.680Z",
+    "timestamp_utc": "2026-11-30T13:01:56.995Z",
     "summary": "Frozen upstream Ibex",
     "fmax_ss_mhz": 47.885433080968646,
     "die_area_um2": 847353.8304000001,
@@ -36,5 +36,51 @@
     "fail_gate": null,
     "mutation_tag": "",
     "is_champion_at_time": true
+  },
+  {
+    "candidate_id": "PREFLIGHT-006",
+    "iter": 1,
+    "parent_id": "D0",
+    "status": "qualified",
+    "fail_gate": null,
+    "mutation_tag": "preflight",
+    "mutation_summary": "Controlled preflight variant",
+    "timestamp_utc": "2026-11-30T13:10:28.584Z",
+    "fmax_ss_mhz": 45.7576702285917,
+    "die_area_um2": 847353.8304000001,
+    "stdcell_area_um2": 355685.904,
+    "cell_count": 61231,
+    "transistor_count": 270093,
+    "power_mw": 3.969535856025999,
+    "f_sim_mhz": 22.22222222222222,
+    "vcd_coverage": 1,
+    "ipc": 0.6029618383709646,
+    "ips_mips": 27.59012896060401,
+    "epi_pj": 296.25276784311296,
+    "fom": 0.9860696445757278,
+    "strict_pareto": false,
+    "delta_vs_d0": {
+      "ipc": 0,
+      "fmax_ss_mhz": -0.04443444938211483,
+      "die_area_um2": 0,
+      "epi_pj": 0.0019655249929899643
+    },
+    "is_champion_at_time": false,
+    "layout_manifest_url": "/artifacts/runs/qualified-archive-1996c2926ecf/candidates/PREFLIGHT-006/layout_manifest.json",
+    "gates": {
+      "antenna": true,
+      "drc": true,
+      "lvs": true,
+      "postlayout_lockstep": true,
+      "rustrcx": true,
+      "rustroad": true,
+      "ruststa_ss": true,
+      "ruststa_tt": true,
+      "rustsys": true,
+      "vcd_coverage": true
+    },
+    "gds_sha256": "e0b9a406a47c0df8b1e7a329ce2d7d027da4e2c582580d0046769799ada53ec9",
+    "physical_receipt_sha256": "35a49f84afb4a3364212b58216bf67d9226336db84459bd50a81850e67d07015",
+    "blind_receipt_sha256": "f4b179c3fc92ee9c8500c317a5d1538c1aeefe33f05b39f10b3dbcd1d9d6136e"
   }
 ]
