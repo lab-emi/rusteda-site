@@ -327,14 +327,13 @@ export class LiveForge extends DurableObject {
   async loadCheckpoint(seal = false) {
     const storage = this.ctx.storage;
     const saved = await storage.get(checkpointKey);
-    if (saved) return saved;
     const recovery = configuredRecovery(this.env);
-    if (recovery) {
+    if (recovery && saved?.recoveryUntil !== recovery.until) {
       const checkpoint = seal ? await sealRecovery(this.env.ARTIFACTS, recovery.key)
         : (await readRecovery(this.env.ARTIFACTS, recovery.key))?.checkpoint;
       if (checkpoint?.state) return checkpoint;
     }
-    return fromLegacy(await storage.get(legacyKeys));
+    return saved ?? fromLegacy(await storage.get(legacyKeys));
   }
 
   async fetch(request) {
@@ -357,7 +356,8 @@ export class LiveForge extends DurableObject {
       const next = applyBatch(await this.loadCheckpoint(true), batch);
       if (next.checkpoint) {
         // One SQLite KV row per publication. Commit before notifying subscribers.
-        await this.ctx.storage.put(checkpointKey, next.checkpoint);
+        const recoveryUntil = configuredRecovery(this.env)?.until ?? null;
+        await this.ctx.storage.put(checkpointKey, { ...next.checkpoint, recoveryUntil });
         this.broadcast(next.events);
       }
       return next;

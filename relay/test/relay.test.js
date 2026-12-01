@@ -189,6 +189,11 @@ test("R2 recovery retains authenticated state, history, and SSE IDs through auto
 
   assert.equal((await request("/publish", { method: "POST", body: "{}" })).status, 401);
   assert.equal((await batch("recovery-first")).status, 409);
+  const pulse = await request("/publish", { method: "POST", headers: auth,
+    body: JSON.stringify({ schema, batch_id: "recovery-upload-pulse", state, pulse: true, events: [] }) });
+  assert.equal(pulse.status, 200);
+  assert.deepEqual(await (await request("/state")).json(), state);
+  assert.deepEqual(await (await request("/artifacts/history.json")).json(), []);
   assert.equal((await request(`/publish/artifacts/${key}`, {
     method: "PUT", headers: { ...auth, "X-Content-SHA256": sha256(history) }, body: history,
   })).status, 201);

@@ -42,6 +42,8 @@ export async function publishRecovery(bucket, key, batch) {
     const saved = await readRecovery(bucket, key);
     if (saved?.sealed) return { unavailable: true };
     const prior = saved?.checkpoint ?? emptyCheckpoint(Date.now() * 1000);
+    // The publisher builds upload pulses from its last acknowledged snapshot.
+    if (!saved && batch.pulse) prior.state = batch.state;
     const result = applyBatch(prior, batch);
     if (result.duplicate || result.reason) return result;
     if (await storeRecovery(bucket, key, result.checkpoint, false, saved?.etag)) return result;
