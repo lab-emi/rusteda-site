@@ -1,13 +1,16 @@
 import { DurableObject } from "cloudflare:workers";
+import { applyBatch, fromLegacy, maxReplay } from "./checkpoint.js";
+import { openRecoveryStream, publishRecovery, readRecovery, recoveryKey, sealRecovery } from "./recovery.js";
 
 const schema = "rusteda.live.v1";
 const maxStateBytes = 15 * 1024;
 const maxBatchBytes = 64 * 1024;
 const maxArtifactBytes = 95 * 1024 * 1024;
-const maxReplay = 128;
-const volatileState = ["heartbeat_utc", "mode", "iteration", "context_tokens", "handoff_count",
-  "agent_seats", "pipeline_stages"];
 const textEncoder = new TextEncoder();
+const checkpointKey = "checkpoint-v2";
+const legacyKeys = ["state", "seen-batches", "ring", "sequence", "committed-heartbeat", "history-key"];
+const standby = { schema, mode: "standby", run_id: null, heartbeat_utc: null,
+  iteration: 0, agent_seats: [], pipeline_stages: [] };
 const eventTypes = new Set([
   "seat_update", "stage_pulse", "terminal_line",
   "candidate_result", "champion_promoted", "heartbeat",
@@ -42,6 +45,18 @@ function validSeat(value) {
 
 function validStage(value) {
   return object(value) && stages.has(value.id) && ["idle", "running", "pass", "fail"].includes(value.status);
+}
+
+function configuredRecovery(env) {
+  const until = Number(env.RELAY_RECOVERY_UNTIL);
+  if (Number.isSafeInteger(until) && until > 0) return { until, key: recoveryKey(until) };
+  return null;
+}
+
+function publication(result) {
+  if (result.unavailable) return error("Recovery publication is temporarily unavailable", 503);
+  if (result.reason) return error(result.reason, 409);
+  return response({ ok: true, duplicate: result.duplicate ?? false, sent: result.events?.length ?? 0 });
 }
 
 function validToolLine(event) {
@@ -217,6 +232,20 @@ async function readImmutable(request, env, ctx, key) {
   return fresh;
 }
 
+async function readForge(env, request, recovery) {
+  if (!recovery) return await env.FORGE.getByName("forge-v1").fetch(request);
+  const path = new URL(typeof request === "string" ? request : request.url).pathname;
+  if (path === "/stream" || path === "/ws") {
+    if (path === "/stream" && request.method !== "GET") return error("Unknown route", 404);
+    if (path === "/ws" && request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+      return error("Unknown route", 404);
+    }
+    return await openRecoveryStream(env.ARTIFACTS, recovery.key, request, { websocket: path === "/ws" });
+  }
+  const checkpoint = (await readRecovery(env.ARTIFACTS, recovery.key))?.checkpoint;
+  return path === "/state" ? response(checkpoint?.state ?? standby) : response({ key: checkpoint?.historyKey ?? null });
+}
+
 export default {
   async fetch(request, env, ctx) {
     const path = new URL(request.url).pathname;
@@ -225,7 +254,8 @@ export default {
     const origins = (env.ALLOWED_ORIGINS || "").split(",").map((entry) => entry.trim());
     const read = method === "GET" || method === "HEAD";
     const allowedOrigin = origin && origins.includes(origin);
-    const forge = env.FORGE.getByName("forge-v1");
+    const configured = configuredRecovery(env);
+    const recovery = configured && Date.now() < configured.until ? configured : null;
     let result;
     if (method === "OPTIONS") {
       result = allowedOrigin && /^GET$|^HEAD$/.test(request.headers.get("Access-Control-Request-Method") || "")
@@ -238,16 +268,16 @@ export default {
       result = response({ ok: true, schema });
     } else if (read && (path === "/state" || path === "/stream" || path === "/ws")) {
       if (path === "/ws" && origin && !allowedOrigin) return error("Origin is not allowed", 403);
-      result = await forge.fetch(request);
+      result = await readForge(env, request, recovery);
     } else if (read && path === "/artifacts/history.json") {
-      const pointer = await forge.fetch("https://forge.internal/_history-key");
+      const pointer = await readForge(env, "https://forge.internal/_history-key", recovery);
       const { key } = await pointer.json();
       result = key ? await readArtifact(request, env.ARTIFACTS, key, true) : response([]);
     } else if (read && path.startsWith("/artifacts/")) {
       let key = artifactKey(path);
       const alias = key.startsWith("candidates/");
       if (alias) {
-        const state = await forge.fetch("https://forge.internal/state");
+        const state = await readForge(env, "https://forge.internal/state", recovery);
         const { run_id: runId } = await state.json();
         key = runId ? `runs/${runId}/${key}` : "";
       }
@@ -267,7 +297,8 @@ export default {
       if (batch.history_key && !await env.ARTIFACTS.head(batch.history_key)) {
         return error("History must be uploaded before publishing its reference", 409);
       }
-      return await forge.fetch("https://forge.internal/_publish", {
+      if (recovery) return publication(await publishRecovery(env.ARTIFACTS, recovery.key, batch));
+      return await env.FORGE.getByName("forge-v1").fetch("https://forge.internal/_publish", {
         method: "POST", body: JSON.stringify(batch),
       });
     } else {
@@ -293,17 +324,26 @@ function sse(event) {
 export class LiveForge extends DurableObject {
   streams = new Set();
 
+  async loadCheckpoint(seal = false) {
+    const storage = this.ctx.storage;
+    const saved = await storage.get(checkpointKey);
+    if (saved) return saved;
+    const recovery = configuredRecovery(this.env);
+    if (recovery) {
+      const checkpoint = seal ? await sealRecovery(this.env.ARTIFACTS, recovery.key)
+        : (await readRecovery(this.env.ARTIFACTS, recovery.key))?.checkpoint;
+      if (checkpoint?.state) return checkpoint;
+    }
+    return fromLegacy(await storage.get(legacyKeys));
+  }
+
   async fetch(request) {
     const url = new URL(request.url);
-    const store = this.ctx.storage;
     if (url.pathname === "/state") {
-      return response(await store.get("state") || {
-        schema, mode: "standby", run_id: null, heartbeat_utc: null,
-        iteration: 0, agent_seats: [], pipeline_stages: [],
-      });
+      return response((await this.loadCheckpoint()).state ?? standby);
     }
     if (url.pathname === "/_history-key") {
-      return response({ key: await store.get("history-key") || null });
+      return response({ key: (await this.loadCheckpoint()).historyKey });
     }
     if (url.pathname === "/stream" && request.method === "GET") return await this.openStream(request);
     if (url.pathname === "/ws" && request.headers.get("Upgrade")?.toLowerCase() === "websocket") {
@@ -314,45 +354,15 @@ export class LiveForge extends DurableObject {
     if (url.pathname !== "/_publish" || request.method !== "POST") return error("Unknown route", 404);
     const batch = await request.json();
     const result = await this.ctx.blockConcurrencyWhile(async () => {
-      const keys = await store.get(["state", "seen-batches", "ring", "sequence", "committed-heartbeat"]);
-      const seen = keys.get("seen-batches") || [];
-      if (seen.includes(batch.batch_id)) return { events: [], duplicate: true };
-      const prior = keys.get("state");
-      const sameRun = prior?.run_id === batch.state.run_id;
-      const nextHeartbeat = Date.parse(batch.state.heartbeat_utc);
-      const priorHeartbeat = Date.parse(prior?.heartbeat_utc);
-      const priorStart = Date.parse(prior?.started_utc);
-      const nextStart = Date.parse(batch.state.started_utc);
-      if (batch.pulse ? (!sameRun || nextHeartbeat < priorHeartbeat)
-        : prior && (!sameRun && (nextHeartbeat < priorHeartbeat || nextStart < priorStart)
-          || sameRun && nextHeartbeat < Date.parse(keys.get("committed-heartbeat")))) {
-        return { events: [], reason: "Stale snapshot" };
+      const next = applyBatch(await this.loadCheckpoint(true), batch);
+      if (next.checkpoint) {
+        // One SQLite KV row per publication. Commit before notifying subscribers.
+        await this.ctx.storage.put(checkpointKey, next.checkpoint);
+        this.broadcast(next.events);
       }
-      const project = (saved, latest) => ({
-        ...saved, ...Object.fromEntries(volatileState.filter((key) => key in latest).map((key) => [key, latest[key]])),
-      });
-      const state = batch.pulse ? project(prior, batch.state)
-        : sameRun && nextHeartbeat < priorHeartbeat ? project(batch.state, prior) : batch.state;
-      let sequence = keys.get("sequence") || 0;
-      const events = batch.events.map((event) => ({ ...event, run_id: state.run_id, id: ++sequence }));
-      const ring = [...(sameRun ? keys.get("ring") || [] : []), ...events].slice(-maxReplay);
-      while (textEncoder.encode(JSON.stringify(ring)).length > 96 * 1024) ring.shift();
-      const updates = new Map([
-        ["state", state],
-        ["seen-batches", [...seen, batch.batch_id].slice(-512)],
-        ["ring", ring],
-        ["sequence", sequence],
-      ]);
-      if (!batch.pulse) {
-        updates.set("committed-heartbeat", batch.state.heartbeat_utc);
-        if (batch.history_key || !sameRun) updates.set("history-key", batch.history_key || null);
-      }
-      await store.put(Object.fromEntries(updates));
-      this.broadcast(events);
-      return { events, duplicate: false };
+      return next;
     });
-    if (result.reason) return error(result.reason, 409);
-    return response({ ok: true, duplicate: result.duplicate, sent: result.events.length });
+    return publication(result);
   }
 
   async openStream(request) {
@@ -360,7 +370,7 @@ export class LiveForge extends DurableObject {
     return await this.ctx.blockConcurrencyWhile(async () => {
       if (this.streams.size >= 256) return error("Stream capacity reached", 503);
       const last = Number(request.headers.get("Last-Event-ID") || 0);
-      const replay = (await this.ctx.storage.get("ring") || []).filter(({ id }) => id > last);
+      const replay = (await this.loadCheckpoint()).ring.filter(({ id }) => id > last);
       let subscription;
       const close = () => {
         if (!subscription) return;

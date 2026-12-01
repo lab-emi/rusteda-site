@@ -8,44 +8,48 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 const port = process.env.RELAY_PORT || 18789;
-const endpoint = `http://127.0.0.1:${port}`;
 const token = randomBytes(24).toString("hex");
 const auth = { Authorization: `Bearer ${token}` };
 const origin = "https://lab-emi.github.io";
 const schema = "rusteda.live.v1";
 const run = "relay-integration-fixture";
-let worker, temp;
-let output = "";
-const get = (suffix, opts) => fetch(endpoint + suffix, opts);
+let relay;
+const get = (suffix, opts) => relay.get(suffix, opts);
 const sha256 = (body) => createHash("sha256").update(body).digest("hex");
 
-before(async () => {
-  temp = await mkdtemp(join(tmpdir(), "rusteda-relay-test-"));
-  worker = spawn(process.execPath, ["node_modules/wrangler/bin/wrangler.js",
-    "dev", "--ip", "127.0.0.1", "--port", String(port),
-    "--persist-to", temp, "--var", `PUBLISHER_TOKEN:${token}`], {
+async function localWorker(listenPort, ...variables) {
+  const endpoint = `http://127.0.0.1:${listenPort}`;
+  const get = (path, opts) => fetch(endpoint + path, opts);
+  const temp = await mkdtemp(join(tmpdir(), "rusteda-relay-test-"));
+  const worker = spawn(process.execPath, ["node_modules/wrangler/bin/wrangler.js",
+    "dev", "--ip", "127.0.0.1", "--port", String(listenPort),
+    "--persist-to", temp, "--var", `PUBLISHER_TOKEN:${token}`, ...variables], {
     env: { ...process.env, WRANGLER_SEND_METRICS: "false" }, stdio: ["ignore", "pipe", "pipe"],
   });
+  const close = async () => {
+    if (worker.exitCode === null) {
+      worker.kill("SIGTERM");
+      await new Promise((resolve) => worker.once("exit", resolve));
+    }
+    await rm(temp, { recursive: true, force: true });
+  };
+  let output = "";
   for (const stream of [worker.stdout, worker.stderr]) {
     stream.on("data", (part) => { output += String(part).replaceAll(token, "[test-token]"); });
   }
   for (let attempt = 0; attempt < 200 && worker.exitCode === null; attempt++) {
     try {
       const response = await get("/health", { signal: AbortSignal.timeout(300) });
-      if (response.ok) return;
+      if (response.ok) return { endpoint, get, close };
     } catch { /* The local runtime is still booting. */ }
     await delay(100);
   }
+  await close();
   assert.fail(output);
-});
+}
 
-after(async () => {
-  if (worker?.exitCode === null) {
-    worker.kill("SIGTERM");
-    await new Promise((resolve) => worker.once("exit", resolve));
-  }
-  if (temp) await rm(temp, { recursive: true, force: true });
-});
+before(async () => { relay = await localWorker(port); });
+after(async () => { await relay?.close(); });
 
 function publish(state, events, more = {}) {
   return get("/publish", { method: "POST", headers: auth, body: JSON.stringify({
@@ -112,7 +116,7 @@ test("loopback Worker authentication, immutable R2, SSE/WS and snapshot", async 
 
   const sse = await get("/stream");
   const reader = sse.body.getReader();
-  const ws = new WebSocket(endpoint.replace("http:", "ws:") + "/ws");
+  const ws = new WebSocket(relay.endpoint.replace("http:", "ws:") + "/ws");
   try {
     await new Promise((resolve, reject) => {
       ws.addEventListener("open", resolve, { once: true });
@@ -165,6 +169,56 @@ test("loopback Worker authentication, immutable R2, SSE/WS and snapshot", async 
   } finally {
     ws.close();
     await reader.cancel();
+  }
+});
+
+test("R2 recovery retains authenticated state, history, and SSE IDs through automatic handoff", { timeout: 25_000 }, async (t) => {
+  const until = Date.now() + 8000;
+  const recovery = await localWorker(Number(port) + 1, "--var", `RELAY_RECOVERY_UNTIL:${until}`);
+  t.after(recovery.close);
+  const request = recovery.get;
+  const origin = "https://rusteda.com";
+  const ts = new Date().toISOString();
+  const state = { schema, run_id: "relay-recovery-fixture", heartbeat_utc: ts, iteration: 1,
+    mode: "live", agent_seats: [], pipeline_stages: [] };
+  const key = `runs/${state.run_id}/history/proof.json`;
+  const history = JSON.stringify([{ candidate_id: "D0" }]);
+  const batch = (id, current = state) => request("/publish", { method: "POST", headers: auth,
+    body: JSON.stringify({ schema, batch_id: id, state: current,
+      history_key: key, events: [{ schema, ts: current.heartbeat_utc, type: "heartbeat" }] }) });
+
+  assert.equal((await request("/publish", { method: "POST", body: "{}" })).status, 401);
+  assert.equal((await batch("recovery-first")).status, 409);
+  assert.equal((await request(`/publish/artifacts/${key}`, {
+    method: "PUT", headers: { ...auth, "X-Content-SHA256": sha256(history) }, body: history,
+  })).status, 201);
+  assert.equal((await batch("recovery-first")).status, 200);
+  assert.equal((await batch("recovery-first").then((response) => response.json())).duplicate, true);
+  const result = await request("/state", { headers: { Origin: origin } });
+  assert.equal(result.headers.get("Access-Control-Allow-Origin"), origin);
+  assert.deepEqual(await result.json(), state);
+  assert.equal(await (await request("/artifacts/history.json")).text(), history);
+  assert.equal((await request(`/artifacts/_relay-recovery/v1/${until}.json`)).status, 404);
+
+  const firstReader = (await request("/stream")).body.getReader();
+  const first = await readEvent(firstReader, "heartbeat");
+  await firstReader.cancel();
+  assert.equal(first.run_id, state.run_id);
+  assert.ok(first.id > 1e14, "fixture really published through the recovery backend");
+
+  await delay(Math.max(0, until - Date.now() + 25));
+  assert.equal((await batch("recovery-first").then((response) => response.json())).duplicate, true);
+  const later = { ...state, iteration: 2, heartbeat_utc: new Date().toISOString() };
+  assert.equal((await batch("after-handoff", later)).status, 200);
+  assert.deepEqual(await (await request("/state")).json(), later);
+  assert.equal(await (await request("/artifacts/history.json")).text(), history);
+  const resumed = (await request("/stream", { headers: { "Last-Event-ID": String(first.id) } })).body.getReader();
+  try {
+    const last = await readEvent(resumed, "heartbeat");
+    assert.equal(last.id, first.id + 1);
+    assert.equal(last.ts, later.heartbeat_utc);
+  } finally {
+    await resumed.cancel();
   }
 });
 

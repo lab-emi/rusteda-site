@@ -33,3 +33,9 @@ The separate hero and module layout images are crops of the RustEDA Ibex + SRAM 
 ## Pages
 
 Select GitHub Actions as the Pages source. Set the `PUBLIC_RELAY_URL` repository variable to the public relay URL before running the workflow. A custom domain can use `public/CNAME` and the GitHub Pages custom-domain setting. The workflow reads the origin and mount path from GitHub Pages.
+
+## Relay recovery
+
+The Durable Object saves one SQLite row per committed batch. The production publisher spaces `/publish` requests by at least 1.25 seconds.
+
+If the Durable Object write quota is exhausted, deploy with `--var RELAY_RECOVERY_UNTIL:<UTC deadline in Unix milliseconds>` to serve the same feed from the existing R2 bucket until shortly after the next quota reset. The relay seals the R2 checkpoint when the Durable Object accepts its next publication, keeping event IDs, duplicate detection, and the history pointer. Keep the same deployment variable on any redeploy until that handoff completes.
