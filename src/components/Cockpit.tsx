@@ -333,8 +333,8 @@ export default function Cockpit() {
         </PaneHeader>
         <div className="layout-source">
           <div className="segmented" role="group" aria-label="Layout design">
-            <button type="button" disabled={!layoutControlsReady} aria-pressed={!showBenchmark} onClick={() => setShowBenchmark(false)}>Core candidate</button>
-            <button type="button" disabled={!layoutControlsReady} aria-pressed={showBenchmark} onClick={() => setShowBenchmark(true)}>Ibex + SRAM</button>
+            <button type="button" disabled={!layoutControlsReady} aria-pressed={!showBenchmark} onClick={() => setShowBenchmark(false)}>Candidate</button>
+            <button type="button" disabled={!layoutControlsReady} aria-pressed={showBenchmark} onClick={() => setShowBenchmark(true)}>Ibex + SRAM benchmark</button>
           </div>
         </div>
         <div className="layout-dataset" hidden={showBenchmark}>

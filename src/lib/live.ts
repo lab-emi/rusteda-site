@@ -76,6 +76,13 @@ export interface Layer {
   image_url?: string;
   transparent_url?: string;
 }
+export interface SramMacro {
+  id: string;
+  label: string;
+  master: string;
+  capacity_kib: number;
+  bbox_um: [number, number, number, number];
+}
 export interface Manifest {
   candidate_id?: string;
   die_bbox_um: [number, number, number, number];
@@ -84,6 +91,7 @@ export interface Manifest {
   stdcell_area_um2?: number;
   transistor_count?: { nmos?: number; pmos?: number; total?: number } | number;
   layers?: Layer[];
+  sram_macros?: SramMacro[];
   preview_4k_webp?: string;
   tile_pyramid?: {
     tile_size: number; max_zoom: number; url_template: string;

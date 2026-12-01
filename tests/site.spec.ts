@@ -750,8 +750,8 @@ test('opens the receipt-backed SRAM benchmark without changing the core selectio
   await layout.getByRole('button', { name: 'Zoom in', exact: true }).click();
   await expect(viewer).toHaveAttribute('data-zoom', '1.414');
 
-  const benchmark = layout.getByRole('button', { name: 'Ibex + SRAM', exact: true });
-  const core = layout.getByRole('button', { name: 'Core candidate', exact: true });
+  const benchmark = layout.getByRole('button', { name: 'Ibex + SRAM benchmark', exact: true });
+  const core = layout.getByRole('button', { name: 'Candidate', exact: true });
   await benchmark.click();
   await expect(benchmark).toHaveAttribute('aria-pressed', 'true');
   await expect(viewer).toHaveAttribute('data-loaded', 'true');

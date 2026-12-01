@@ -1,23 +1,18 @@
 import { Download, Focus, Minus, Plus, ScanLine } from 'lucide-react';
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
-import { format, joinUrl, type Candidate, type Layer, type Manifest } from '../lib/live';
+import { format, joinUrl, type Candidate, type Layer, type Manifest, type SramMacro } from '../lib/live';
 
 type ViewMode = 'layout' | 'xor' | 'path';
 type Point = { x: number; y: number };
 type LayoutBounds = [number, number, number, number];
-type SramMacro = {
-  id: string;
-  label: string;
-  master: string;
-  bbox_px: LayoutBounds;
-  capacity_kib: number;
-};
-type LayoutManifest = Manifest & {
+type RasterSramMacro = Omit<SramMacro, 'bbox_um'> & { bbox_px: LayoutBounds };
+type MacroRegion = Omit<SramMacro, 'bbox_um'> & { region: LayoutBounds };
+type LayoutManifest = Omit<Manifest, 'sram_macros'> & {
   dataset?: 'published-render';
   preview_webp?: string;
   preview_size_px?: [number, number];
   receipt_url?: string;
-  sram_macros?: SramMacro[];
+  sram_macros?: (SramMacro | RasterSramMacro)[];
 };
 type View = { zoom: number; x: number; y: number };
 const center: View = { zoom: 1, x: 0, y: 0 };
@@ -40,7 +35,7 @@ function coordinates(value: string | undefined, manifestUrl: string) {
   } catch { return ''; }
 }
 
-const getPath = (manifest?: Manifest) => Array.isArray(manifest?.critical_path_overlay)
+const getPath = (manifest?: Pick<Manifest, 'critical_path_overlay'>) => Array.isArray(manifest?.critical_path_overlay)
   ? manifest.critical_path_overlay
   : manifest?.critical_path_overlay?.points ?? [];
 
@@ -180,11 +175,25 @@ export default function LayoutView({ source, path, candidate, benchmark = false 
   const left = (size.width - drawnWidth) / 2 + view.x;
   const top = (size.height - drawnHeight) / 2 + view.y;
   const layers = benchmark ? [] : manifest?.layers?.filter((layer) => layerURL(layer)) ?? [];
-  const macros = rasterSize && Array.isArray(manifest?.sram_macros)
-    ? manifest.sram_macros.filter((macro) => {
-      if (!validBounds(macro?.bbox_px)) return false;
-      const [x0, y0, x1, y1] = macro.bbox_px;
-      return x0 >= 0 && y0 >= 0 && x1 <= rasterSize[0] && y1 <= rasterSize[1];
+  const macros: MacroRegion[] = Array.isArray(manifest?.sram_macros)
+    ? manifest.sram_macros.flatMap((macro): MacroRegion[] => {
+      if (!macro || typeof macro.id !== 'string' || !macro.id || typeof macro.label !== 'string' || !macro.label
+        || typeof macro.master !== 'string' || !macro.master || !Number.isFinite(macro.capacity_kib) || macro.capacity_kib <= 0) return [];
+      let region: LayoutBounds;
+      if (benchmark && rasterSize && 'bbox_px' in macro && validBounds(macro.bbox_px)) {
+        const [x0, y0, x1, y1] = macro.bbox_px;
+        region = [x0 / rasterSize[0], y0 / rasterSize[1], x1 / rasterSize[0], y1 / rasterSize[1]];
+      } else if (!benchmark && 'bbox_um' in macro && validBounds(macro.bbox_um)) {
+        const [x0, y0, x1, y1] = macro.bbox_um;
+        const width = bounds[2] - bounds[0];
+        const height = bounds[3] - bounds[1];
+        region = [
+          (x0 - bounds[0]) / width, (bounds[3] - y1) / height,
+          (x1 - bounds[0]) / width, (bounds[3] - y0) / height,
+        ];
+      } else return [];
+      if (region.some((value) => value < 0 || value > 1)) return [];
+      return [{ id: macro.id, label: macro.label, master: macro.master, capacity_kib: macro.capacity_kib, region }];
     }) : [];
   const sidebar = !benchmark || macros.length > 0;
 
@@ -193,22 +202,22 @@ export default function LayoutView({ source, path, candidate, benchmark = false 
     setFocusedMacro(undefined);
   }
 
-  function focusMacro(macro: SramMacro) {
+  function focusMacro(macro: MacroRegion) {
     if (focusedMacro === macro.id) {
       resetView();
       return;
     }
-    if (!rasterSize || !baseWidth || !baseHeight) return;
-    const [x0, y0, x1, y1] = macro.bbox_px;
-    const [imageWidth, imageHeight] = rasterSize;
-    const width = (x1 - x0) * baseWidth / imageWidth;
-    const height = (y1 - y0) * baseHeight / imageHeight;
+    if (!baseWidth || !baseHeight) return;
+    const [x0, y0, x1, y1] = macro.region;
+    const width = (x1 - x0) * baseWidth;
+    const height = (y1 - y0) * baseHeight;
     const zoom = clamp(Math.min(size.width / (width * 1.24), size.height / (height * 1.24)), 1, 32);
+    setMode('layout');
     setFocusedMacro(macro.id);
     setView({
       zoom,
-      x: (1 - (x0 + x1) / imageWidth) * baseWidth * zoom / 2,
-      y: (1 - (y0 + y1) / imageHeight) * baseHeight * zoom / 2,
+      x: (1 - x0 - x1) * baseWidth * zoom / 2,
+      y: (1 - y0 - y1) * baseHeight * zoom / 2,
     });
   }
 
@@ -286,6 +295,18 @@ export default function LayoutView({ source, path, candidate, benchmark = false 
         }
       }
     }
+    if (!benchmark && activeMode === 'layout' && macros.length) {
+      context.save();
+      for (const { id, region: [x0, y0, x1, y1] } of macros) {
+        const focused = id === focusedMacro;
+        context.strokeStyle = focused ? '#4adbc0' : '#f08a4b';
+        context.lineWidth = focused ? 2 : 1;
+        context.setLineDash(focused ? [] : [5, 3]);
+        context.strokeRect(left + x0 * drawnWidth, top + y0 * drawnHeight,
+          (x1 - x0) * drawnWidth, (y1 - y0) * drawnHeight);
+      }
+      context.restore();
+    }
     if (activeMode === 'path' && pathPoints.length) {
       context.beginPath();
       pathPoints.forEach(([x, y], index) => {
@@ -303,7 +324,7 @@ export default function LayoutView({ source, path, candidate, benchmark = false 
     }
   };
 
-  useEffect(scheduleDraw, [view, size, manifest, hidden, activeMode, imageError]);
+  useEffect(scheduleDraw, [view, size, manifest, hidden, focusedMacro, activeMode, imageError]);
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
 
   const toggle = (name: string) => setHidden((previous) => {
@@ -332,7 +353,7 @@ export default function LayoutView({ source, path, candidate, benchmark = false 
         <button aria-label="Reset layout zoom" disabled={!manifest} onClick={resetView}><Focus size={16} /></button>
       </div>
     </div>
-    <div className="layout-body" data-sidebar={sidebar}>
+    <div className="layout-body" data-sidebar={sidebar} data-macros={macros.length > 0}>
       {sidebar && <aside className="layout-layers" aria-label={benchmark ? 'Benchmark layout controls' : 'Layout layers'}>
         {(!benchmark || layers.length > 0) && <span>Layers</span>}
         {layers.length ? layers.map((layer) => <label key={layer.name} title={layer.shape_count === undefined ? layer.name : `${layer.name} · ${format(layer.shape_count, 0)} shapes`}>

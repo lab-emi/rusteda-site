@@ -234,6 +234,7 @@ button:disabled { cursor: default; }
 .layout-body { min-height: 230px; flex: 1; display: grid; grid-template-columns: minmax(86px, 112px) minmax(0, 1fr); border-block: 1px solid var(--border); }
 .layout-body[data-sidebar="false"] { grid-template-columns: minmax(0, 1fr); }
 .layout-layers { padding: .54rem .4rem .48rem .62rem; display: flex; flex-direction: column; gap: .38rem; overflow-y: auto; max-height: 260px; background: #111f2c; border-right: 1px solid var(--border); }
+.layout-body[data-macros="true"] .layout-layers { max-height: 230px; }
 .layout-layers > span { font-weight: 670; font-size: .72rem; }
 .layout-layers label { display: flex; align-items: center; gap: .28rem; white-space: nowrap; min-width: 0; font: 400 .68rem var(--mono); cursor: pointer; }
 .layout-layers label span { overflow: hidden; text-overflow: ellipsis; }
