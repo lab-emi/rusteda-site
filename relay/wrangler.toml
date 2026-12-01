@@ -5,7 +5,7 @@ workers_dev = true
 preview_urls = false
 
 [vars]
-ALLOWED_ORIGINS = "https://lab-emi.github.io"
+ALLOWED_ORIGINS = "https://lab-emi.github.io,https://rusteda.com,https://www.rusteda.com"
 
 [[durable_objects.bindings]]
 name = "FORGE"

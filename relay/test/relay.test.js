@@ -81,6 +81,12 @@ test("loopback Worker authentication, immutable R2, SSE/WS and snapshot", async 
   assert.equal((await get("/publish", { method: "POST", headers: auth, body: "{}" })).status, 400);
   const preflight = { method: "OPTIONS", headers: { Origin: origin, "Access-Control-Request-Method": "GET" } };
   assert.equal((await get("/state", preflight)).status, 204);
+  for (const host of ["https://rusteda.com", "https://www.rusteda.com"]) {
+    const response = await get("/state", { ...preflight, headers: { ...preflight.headers, Origin: host } });
+    assert.equal(response.status, 204);
+    assert.equal(response.headers.get("Access-Control-Allow-Origin"), host);
+    assert.equal(response.headers.get("Access-Control-Allow-Methods"), "GET, HEAD");
+  }
   assert.equal((await get("/state", { headers: { Origin: "https://example.org" } })).headers.get("Access-Control-Allow-Origin"), null);
   assert.equal((await get("/state", { headers: { Origin: origin } })).headers.get("Access-Control-Allow-Origin"), origin);
   assert.equal((await get("/artifacts/missing.json")).status, 404);
@@ -158,6 +164,47 @@ test("loopback Worker authentication, immutable R2, SSE/WS and snapshot", async 
     await nextStream.cancel();
   } finally {
     ws.close();
+    await reader.cancel();
+  }
+});
+
+test("the public stream accepts bounded Pi activity and rejects raw result fields", async () => {
+  const ts = new Date(Date.now() + 10_000).toISOString();
+  const state = { schema, run_id: "relay-pi-fixture", heartbeat_utc: ts, iteration: 1,
+    mode: "live", agent_seats: [], pipeline_stages: [] };
+  const activity = { id: "2".repeat(32), tool: "bash", command: "git diff --stat",
+    redacted: false, status: "running" };
+  const start = { schema, ts, type: "terminal_line", channel: "thought", level: "info",
+    text: "Bash tool started", tool_activity: activity };
+  const end = { ...start, text: "Bash tool completed",
+    tool_activity: { ...activity, status: "completed", output_lines: 3, output_bytes: 97, exit_code: 0 } };
+  const options = { batch_id: "relay-pi-fixture" };
+  for (const invalid of [
+    { ...start, tool_activity: { ...activity, args: { command: "raw" } } },
+    { ...start, tool_activity: { ...activity, command: "pwd\nraw" } },
+    { ...start, tool_activity: { ...activity, output_bytes: 5 } },
+    { ...start, type: "heartbeat" },
+    { ...end, tool_activity: { ...end.tool_activity, output_lines: -1 } },
+    { ...end, tool_activity: { ...end.tool_activity, output: "raw stdout" } },
+    { ...end, result: { command: "raw command" } },
+  ]) {
+    assert.equal((await publish(state, [invalid], options)).status, 400);
+  }
+  assert.equal((await publish(state, [start], { batch_id: "relay-pi-fixture-start" })).status, 200);
+  assert.equal((await publish(state, [end], options)).status, 200);
+
+  const reader = (await get("/stream", { headers: { "Last-Event-ID": "0" } })).body.getReader();
+  try {
+    const first = await readEvent(reader, "terminal_line");
+    assert.deepEqual(first.tool_activity, activity);
+    const resumed = (await get("/stream", { headers: { "Last-Event-ID": String(first.id) } })).body.getReader();
+    try {
+      const last = await readEvent(resumed, "terminal_line");
+      assert.deepEqual(last.tool_activity, end.tool_activity);
+    } finally {
+      await resumed.cancel();
+    }
+  } finally {
     await reader.cancel();
   }
 });

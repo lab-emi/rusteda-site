@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { format, stageNames, type Feed, type Line } from '../lib/live';
+import { format, stageNames, type Feed, type Line, type ToolActivity } from '../lib/live';
 
 const filters: { label: string; value: 'all' | Line['channel'] }[] = [
   { label: 'All', value: 'all' }, { label: 'Thought', value: 'thought' }, { label: 'Diff', value: 'diff' },
@@ -13,12 +13,38 @@ const toolLabels = new Map([
   ['diff:Writing candidate design changes', 'write'],
   ['thought:Running a workspace command', 'bash'],
 ]);
+const legacyToolLabel = (line: Line) => toolLabels.get(`${line.channel}:${line.text}`);
+
+function PiToolBlock({ activity }: { activity: ToolActivity }) {
+  const { tool, command, status, redacted, output_lines, output_bytes, exit_code } = activity;
+  const counts = [
+    ['Output lines', output_lines],
+    ['Output bytes', output_bytes],
+    ['Exit code', exit_code],
+  ] as const;
+  const showRedaction = redacted && command !== 'Tool details redacted';
+  const hasSummary = showRedaction || counts.some(([, value]) => value !== undefined);
+
+  return <details className="pi-line pi-tool-block" data-redacted={redacted}>
+    <summary className="pi-tool-summary">
+      <span className="pi-tool">{tool}</span>
+      <code className="pi-tool-command">{command}</code>
+      <span className="pi-tool-status" data-phase={status}>{status}</span>
+    </summary>
+    {hasSummary && <div className="pi-tool-result">
+      {showRedaction && <span>Redacted</span>}
+      {counts.map(([label, value]) => value !== undefined && <span key={label}>{label} <strong>{format(value, 0)}</strong></span>)}
+    </div>}
+  </details>;
+}
 
 export default function PiTerminal({ feed }: { feed: Feed }) {
   const [filter, setFilter] = useState('all');
   const [follow, setFollow] = useState(true);
   const scroll = useRef<HTMLDivElement>(null);
-  const lines = feed.lines.filter((line) => filter === 'all' || line.channel === filter);
+  const hasStructuredTools = feed.lines.some((line) => line.tool_activity);
+  const lines = feed.lines.filter((line) =>
+    (filter === 'all' || line.channel === filter) && (!hasStructuredTools || line.tool_activity || !legacyToolLabel(line)));
   const snapshot = feed.snapshot;
   const { context_tokens: tokens, handoff_limit_tokens: limit, handoff_count: handoffs } = snapshot ?? {};
   const runningStage = snapshot?.pipeline_stages?.findLast((stage) => stage.status === 'running');
@@ -45,15 +71,16 @@ export default function PiTerminal({ feed }: { feed: Feed }) {
     </div>
     <div className="terminal-log" role="log" aria-live={feed.status === 'LIVE' ? 'polite' : 'off'} ref={scroll}>
       {lines.length ? lines.map((line, index) => {
-        const tool = toolLabels.get(`${line.channel}:${line.text}`);
-        const framed = Boolean(tool) || line.channel !== 'thought';
-        return <div className="log-line" data-channel={line.channel} data-framed={framed} data-level={line.level} key={`${line.ts}-${index}`}>
+        const activity = line.tool_activity;
+        const tool = legacyToolLabel(line);
+        const framed = Boolean(activity || tool) || line.channel !== 'thought';
+        return <div className="log-line" data-channel={line.channel} data-framed={framed} data-level={line.level} key={activity ? `pi-${activity.id}` : `${line.ts}-${index}`}>
           <time dateTime={line.ts}>{line.ts?.slice(11, 19)}</time>
-          <div className="pi-line">
+          {activity ? <PiToolBlock activity={activity} /> : <div className="pi-line">
             {tool ? <code className="pi-tool">{tool}</code>
               : line.channel !== 'thought' && <span className="pi-channel">{line.channel}</span>}
             <span className="pi-line-text">{line.text}</span>
-          </div>
+          </div>}
         </div>;
       }) : showActivity ? <p className="terminal-activity"><strong>Status</strong> {activity}</p>
         : <p className="terminal-empty">{filter === 'all' ? 'Awaiting agent events.' : 'No events in this channel.'}</p>}

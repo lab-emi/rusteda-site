@@ -192,6 +192,19 @@ button:disabled { cursor: default; }
 .pi-tool, .pi-channel { margin-right: .65em; color: var(--pi-accent); font-weight: 500; }
 .pi-channel { color: var(--mint); text-transform: uppercase; }
 .log-line[data-channel="gate"] .pi-channel { color: #f4b099; }
+.pi-line.pi-tool-block { padding: 0; }
+.pi-tool-summary { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; align-items: start; gap: .36rem; padding: .21rem .44rem; cursor: pointer; list-style: none; }
+.pi-tool-summary::-webkit-details-marker { display: none; }
+.pi-tool-summary::before { content: "▸"; color: var(--slate); }
+.pi-tool-block[open] .pi-tool-summary::before { content: "▾"; }
+.pi-tool-summary .pi-tool { margin: 0; }
+.pi-tool-command { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pi-tool-block[open] .pi-tool-command { white-space: pre-wrap; overflow-wrap: anywhere; }
+.pi-tool-status { color: var(--slate); font-size: .68rem; }
+.pi-tool-status[data-phase="completed"] { color: var(--mint); }
+.pi-tool-status[data-phase="failed"] { color: #f4b099; }
+.pi-tool-result { display: flex; flex-wrap: wrap; gap: .16rem .75rem; border-top: 1px solid var(--border); padding: .28rem .44rem; color: var(--slate); font-size: .69rem; }
+.pi-tool-result strong { color: var(--paper); font-weight: 500; }
 .pi-prompt { padding: .26rem .75rem; border-bottom: 1px solid var(--border); background: #121d29; color: var(--slate); font: 400 .69rem/1.25 var(--mono); }
 .pi-prompt > span { margin-right: .28em; color: var(--pi-accent); }
 .pi-terminal-footer { padding: .33rem .75rem .4rem; color: var(--muted); font: 400 .67rem/1.32 var(--mono); }

@@ -96,11 +96,22 @@ export interface Manifest {
   download_rlay_url?: string;
   gds_sha256?: string;
 }
+export interface ToolActivity {
+  id: string;
+  tool: 'bash' | 'read' | 'edit' | 'write';
+  command: string;
+  redacted: boolean;
+  status: 'running' | 'completed' | 'failed';
+  output_lines?: number;
+  output_bytes?: number;
+  exit_code?: number;
+}
 export interface Line {
   ts?: string;
   channel: 'thought' | 'diff' | 'eda' | 'gate';
   level?: string;
   text: string;
+  tool_activity?: ToolActivity;
 }
 type Status = 'LIVE' | 'ARCHIVE REPLAY' | 'STANDBY';
 export interface Feed {
@@ -148,12 +159,44 @@ function candidateList(current: Candidate[], candidate?: Candidate) {
   return [...current.filter((item) => item.candidate_id !== candidate.candidate_id), { ...previous, ...candidate }]
     .sort((a, b) => (a.iter ?? 0) - (b.iter ?? 0));
 }
-const lineFrom = (entry: Partial<Line>) =>
-  entry.text && entry.channel && ['thought', 'diff', 'eda', 'gate'].includes(entry.channel)
-    ? entry as Line
-    : undefined;
+function publicToolActivity(value: unknown): ToolActivity | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+  const { id, tool, command, redacted, status, output_lines, output_bytes, exit_code } = value as Partial<ToolActivity>;
+  if (typeof id !== 'string' || !/^[a-f0-9]{32}$/.test(id)) return;
+  if (tool !== 'bash' && tool !== 'read' && tool !== 'edit' && tool !== 'write') return;
+  if (status !== 'running' && status !== 'completed' && status !== 'failed') return;
+  if (typeof command !== 'string' || !command.trim() || Array.from(command).length > 180
+    || /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(command) || typeof redacted !== 'boolean') return;
+  if ([output_lines, output_bytes].some((count) => count !== undefined && (!Number.isSafeInteger(count) || count < 0))
+    || (exit_code !== undefined && !Number.isSafeInteger(exit_code))) return;
+  return { id, tool, command, redacted, status, output_lines, output_bytes, exit_code };
+}
+
+function lineFrom(entry: Partial<Line>): Line | undefined {
+  const { ts, channel, level, text } = entry;
+  if (typeof text !== 'string' || !text || (channel !== 'thought' && channel !== 'diff' && channel !== 'eda' && channel !== 'gate')) return;
+  return {
+    ts: typeof ts === 'string' ? ts : undefined,
+    channel,
+    level: typeof level === 'string' ? level : undefined,
+    text,
+    tool_activity: publicToolActivity(entry.tool_activity),
+  };
+}
 function addLine(lines: Line[], entry: Line | undefined) {
-  if (!entry || lines.some((line) => line.ts === entry.ts && line.channel === entry.channel && line.text === entry.text)) return lines;
+  if (!entry) return lines;
+  const activity = entry.tool_activity;
+  if (activity) {
+    const index = lines.findIndex((line) => line.tool_activity?.id === activity.id);
+    if (index >= 0) {
+      const previous = lines[index];
+      const prior = previous.tool_activity!;
+      if (prior.tool !== activity.tool || (prior.status !== 'running' && activity.status === 'running')) return lines;
+      return lines.map((line, at) => at === index ? { ...entry, ts: previous.ts ?? entry.ts, channel: previous.channel } : line);
+    }
+  } else if (lines.some((line) => !line.tool_activity && line.ts === entry.ts && line.channel === entry.channel && line.text === entry.text)) {
+    return lines;
+  }
   return [...lines.slice(-199), entry];
 }
 function updated<T extends { id: string }>(items: T[] | undefined, entry: T) {

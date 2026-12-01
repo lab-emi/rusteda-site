@@ -15,6 +15,10 @@ const eventTypes = new Set([
 const stages = new Set(["isa_sim", "rustsys", "rustroad", "rustrcx", "ruststa", "signoff", "blind", "rustlayout"]);
 const seatStates = new Set(["thinking", "editing", "screening", "idle", "handoff"]);
 const statuses = new Set(["qualified", "failed_screen", "failed_physical", "failed_blind", "abandoned"]);
+const piToolNames = { bash: "Bash", read: "Read", edit: "Edit", write: "Write" };
+const piToolStatuses = { running: "started", completed: "completed", failed: "failed" };
+const piToolFields = new Set(["id", "tool", "command", "redacted", "status", "output_lines", "output_bytes", "exit_code"]);
+const piTerminalFields = new Set(["schema", "type", "ts", "channel", "level", "text", "tool_activity"]);
 const mimeTypes = {
   json: "application/json", txt: "text/plain", webp: "image/webp",
   png: "image/png", gds: "application/octet-stream", rlay: "application/octet-stream",
@@ -40,8 +44,27 @@ function validStage(value) {
   return object(value) && stages.has(value.id) && ["idle", "running", "pass", "fail"].includes(value.status);
 }
 
+function validToolLine(event) {
+  const tool = event.tool_activity;
+  if (!object(tool) || !Object.keys(event).every((key) => piTerminalFields.has(key))
+      || !Object.keys(tool).every((key) => piToolFields.has(key))
+      || typeof tool.tool !== "string" || typeof tool.status !== "string"
+      || !Object.hasOwn(piToolNames, tool.tool) || !Object.hasOwn(piToolStatuses, tool.status)
+      || typeof tool.id !== "string" || !/^[a-f0-9]{32}$/.test(tool.id)
+      || !boundedText(tool.command, 180) || !/^[\x20-\x7e·]+$/u.test(tool.command)
+      || typeof tool.redacted !== "boolean"
+      || event.text !== `${piToolNames[tool.tool]} tool ${piToolStatuses[tool.status]}`) return false;
+
+  const hasOutput = ["output_lines", "output_bytes", "exit_code"].some((key) => key in tool);
+  return (!hasOutput || tool.status !== "running")
+    && (tool.output_lines === undefined || nonnegative(tool.output_lines))
+    && (tool.output_bytes === undefined || nonnegative(tool.output_bytes))
+    && (tool.exit_code === undefined || (tool.tool === "bash" && nonnegative(tool.exit_code) && tool.exit_code <= 255));
+}
+
 function validEvent(event) {
   if (!object(event) || event.schema !== schema || !eventTypes.has(event.type) || !utc(event.ts)) return false;
+  if ("tool_activity" in event && event.type !== "terminal_line") return false;
   switch (event.type) {
     case "seat_update":
       return validSeat(event.seat);
@@ -49,7 +72,8 @@ function validEvent(event) {
       return validStage(event.stage);
     case "terminal_line":
       return ["thought", "diff", "eda", "gate"].includes(event.channel)
-        && ["info", "warn", "error"].includes(event.level) && boundedText(event.text, 1200);
+        && ["info", "warn", "error"].includes(event.level) && boundedText(event.text, 1200)
+        && (!("tool_activity" in event) || validToolLine(event));
     case "candidate_result":
     case "champion_promoted":
       return object(event.candidate) && boundedText(event.candidate.candidate_id, 80)

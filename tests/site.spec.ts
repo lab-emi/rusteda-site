@@ -254,6 +254,111 @@ test('renders a read-only Pi session from the sanitized event stream', async ({ 
   await expect(log.locator('.log-line')).toHaveCount(lines.length);
 });
 
+test('expands one sanitized Pi tool row as its real result arrives', async ({ page, request, baseURL }, testInfo) => {
+  test.skip(external || !baseURL || !archiveIndex.available, 'The structured tool lifecycle fixture uses the local archive');
+  const archive = new URL('archive/', baseURL);
+  const archived = await (await request.get(new URL('state.json', archive).href)).json();
+  const baselineRecord = {
+    ...archived.d0_baseline,
+    layout_manifest_url: new URL(archived.d0_baseline.layout_manifest_url.replace(/^\//, ''), archive).href,
+  };
+  const runId = 'ui-structured-tool';
+  const stamp = new Date();
+  const ts = (offset: number) => new Date(stamp.getTime() + offset).toISOString();
+  const state = { ...baseline, mode: 'live', run_id: runId, heartbeat_utc: ts(0), iteration: 21, d0_baseline: baselineRecord, champion: baselineRecord };
+  const toolStart = {
+    id: 'a1'.repeat(16), tool: 'bash', command: 'ibex-screen', redacted: false, status: 'running',
+  };
+  const send = (offset: number, entry: object) => relayEvent('terminal_line', runId, ts(offset), entry);
+  const initial = [
+    send(0, { channel: 'thought', text: 'Bash tool started', tool_activity: toolStart }),
+    send(0, { channel: 'thought', text: 'Running a workspace command' }),
+    send(0, { channel: 'thought', text: 'Inspecting the candidate RTL' }),
+    send(0, { channel: 'diff', text: 'Editing the candidate design' }),
+    send(0, { channel: 'diff', text: 'Writing candidate design changes' }),
+    send(5, { channel: 'eda', text: 'C0021 · RUSTSYS · running' }),
+  ];
+  const later = [
+    send(20, { channel: 'thought', text: 'Bash tool completed', tool_activity: {
+      ...toolStart, status: 'completed', output_lines: 0, output_bytes: 512, exit_code: 0,
+      output_text: 'PRIVATE_FIXTURE_STDOUT',
+    } }),
+    send(0, { channel: 'thought', text: 'Bash tool started', tool_activity: toolStart }),
+    send(21, { channel: 'diff', text: 'Write tool failed', tool_activity: {
+      id: 'b2'.repeat(16), tool: 'write', command: 'Tool details redacted', redacted: true, status: 'failed',
+    } }),
+    send(22, { channel: 'thought', text: 'Legacy action summary', tool_activity: {
+      ...toolStart, id: 'not-an-activity-id', command: 'PRIVATE_FIXTURE_INVALID_ID',
+    } }),
+    send(23, { channel: 'thought', text: 'Invalid metadata summary', tool_activity: {
+      ...toolStart, id: 'c3'.repeat(16), command: 'PRIVATE_FIXTURE_INVALID_COUNTS', output_bytes: -1,
+    } }),
+  ];
+  let deliverLater = () => {};
+  const waitForLater = new Promise<void>((resolve) => { deliverLater = resolve; });
+  let connections = 0;
+  await page.route(`${relay}/state`, (route) => route.fulfill({ json: state, headers }));
+  await page.route(`${relay}/artifacts/history.json`, (route) => route.fulfill({ json: [], headers }));
+  await page.route(`${relay}/stream`, async (route) => {
+    connections++;
+    if (connections === 1) {
+      await route.fulfill({ contentType: 'text/event-stream', headers, body: 'retry: 80\n\n' + initial.join('') });
+      return;
+    }
+    await waitForLater;
+    await route.fulfill({ contentType: 'text/event-stream', headers, body: 'retry: 90000\n\n' + later.join('') });
+  });
+
+  const terminal = page.getByRole('region', { name: 'Pi Agent' });
+  const log = terminal.getByRole('log');
+  const bashRow = log.locator('.log-line').filter({ hasText: 'ibex-screen' });
+  const bashBlock = bashRow.locator('details');
+  try {
+    await page.goto('');
+    await expect(page.locator('.layout-viewport')).toHaveAttribute('data-loaded', 'true');
+    await expect(log.locator('.log-line')).toHaveCount(2);
+    await expect(bashBlock.locator('.pi-tool-status')).toHaveText('running');
+    await bashBlock.locator('summary').click();
+    await expect(bashBlock).toHaveAttribute('open', '');
+    await expect(bashBlock).not.toContainText('Output lines');
+  } finally {
+    deliverLater();
+  }
+
+  await expect(log.locator('.log-line')).toHaveCount(5);
+  await expect(bashBlock).toHaveAttribute('open', '');
+  await expect(bashBlock.locator('.pi-tool-status')).toHaveText('completed');
+  await expect(log.locator('.log-line').first()).toContainText('ibex-screen');
+  await expect(bashRow.locator('time')).toHaveAttribute('datetime', ts(0));
+  await expect(bashBlock.locator('.pi-tool-result')).toBeVisible();
+  for (const summary of ['Output lines 0', 'Output bytes 512', 'Exit code 0']) {
+    await expect(bashBlock).toContainText(summary);
+  }
+  await expect(log.locator('details')).toHaveCount(2);
+  const redacted = log.locator('details[data-redacted="true"]');
+  await expect(redacted.locator('.pi-tool-command')).toHaveText('Tool details redacted');
+  await expect(redacted.locator('.pi-tool-status')).toHaveText('failed');
+  await expect(log).not.toContainText('PRIVATE_FIXTURE');
+  await expect(log).not.toContainText('Running a workspace command');
+  await expect(log).toContainText('Legacy action summary');
+  await expect(log).toContainText('Invalid metadata summary');
+  await expect(terminal.locator('input, textarea, form, [contenteditable], [role="textbox"]')).toHaveCount(0);
+
+  const firstFold = await page.evaluate(() => ({
+    scrollY, height: innerHeight, layoutBottom: document.querySelector('.layout-pane')!.getBoundingClientRect().bottom,
+  }));
+  expect(firstFold.scrollY).toBe(0);
+  expect(firstFold.layoutBottom).toBeLessThanOrEqual(firstFold.height);
+
+  await log.evaluate((node) => { node.scrollTop = 0; });
+  await page.screenshot({ path: testInfo.outputPath('structured-tool-fixture.png') });
+  await bashBlock.locator('summary').press('Enter');
+  await expect(bashBlock).not.toHaveAttribute('open', '');
+  await terminal.getByRole('button', { name: 'Diff', exact: true }).click();
+  await expect(log.locator('.log-line')).toHaveCount(1);
+  await expect(log).toContainText('Tool details redacted');
+});
+
 test('hydrates interactive controls before accepting cold-navigation clicks', async ({ page }) => {
   let releaseModules: () => void = () => {};
   const chunks = new Promise<void>((resolve) => { releaseModules = resolve; });
